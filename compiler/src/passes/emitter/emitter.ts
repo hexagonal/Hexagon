@@ -928,12 +928,21 @@ export interface DeclarationEmissionOptions {
   readonly fundamentalInstances?: FundamentalInstances;
 }
 
+/** The interface every constraint's namespace declares (FFI Part 9 §2.1). */
+const DICTIONARY_INTERFACE = "Dictionary";
+
 /** One entry of `DeclarationEmissionOptions.nominalHomes`. */
 export interface NominalHome {
   /** The type's own name in its home module — what a minted line imports. */
   readonly name: string;
   /** The declaring module's path, as `compileProject` normalizes it. */
   readonly path: string;
+  /**
+   * A constraint entry's base constraints, by identity: an extending
+   * constraint publishes its interface only where every base does, transitively
+   * (`publishedIdentities`). Absent on a nominal type's entry.
+   */
+  readonly bases?: readonly string[];
 }
 
 /**
@@ -2510,6 +2519,65 @@ class NominalFaces {
       this.#mint(constraintHomeKey(identity), declared);
   }
 
+  /** Set while a dictionary interface's members are rendered; see `unshadowed`. */
+  #withinDictionaryNamespace = false;
+  /** Each shadowed spelling's file-level alias, and whether its line is written. */
+  readonly #shadowAliases = new Map<
+    string,
+    { readonly local: string; readonly line: string; written: boolean }
+  >();
+
+  /**
+   * Renders `render` as the body of a constraint's namespace (FFI Part 9
+   * §2.1), and returns the file-level alias lines it newly owes, to be written
+   * ahead of the namespace.
+   */
+  withinDictionaryNamespace(render: () => string[]): { lines: string[]; aliases: string[] } {
+    this.#withinDictionaryNamespace = true;
+    let lines: string[];
+    try {
+      lines = render();
+    } finally {
+      this.#withinDictionaryNamespace = false;
+    }
+    const aliases: string[] = [];
+    for (const alias of this.#shadowAliases.values()) {
+      if (alias.written) continue;
+      alias.written = true;
+      aliases.push(alias.line);
+    }
+    return { lines, aliases };
+  }
+
+  /**
+   * A bare type reference as it must be spelled where it is written.
+   *
+   * Inside a constraint's namespace the name `Dictionary` is the interface
+   * itself, so a top-level or imported type the file spells `Dictionary` —
+   * by any rung — would be captured there: the wrong type where the arities
+   * agree, TS2314 where they do not. Such a reference is spelled through a
+   * file-level alias minted under the probe, `type Dictionary_1<a> =
+   * Dictionary<a>;`, written before the namespace. A qualified spelling
+   * (`Words.Dictionary`, `Dictionary.Dictionary`) looks its head up as a
+   * namespace, which the interface is not, and needs nothing. A file with no
+   * type so spelled is unchanged.
+   */
+  unshadowed(local: string, arity: number): string {
+    if (!this.#withinDictionaryNamespace || local !== DICTIONARY_INTERFACE) return local;
+    const settled = this.#shadowAliases.get(local);
+    if (settled !== undefined) return settled.local;
+    const alias = this.#probe(local);
+    this.#taken.add(alias);
+    const parameters = Array.from({ length: arity }, (_, index) => typeVariableName(index));
+    const generics = arity === 0 ? "" : `<${parameters.join(", ")}>`;
+    this.#shadowAliases.set(local, {
+      local: alias,
+      line: `type ${alias}${generics} = ${local}${generics};`,
+      written: false,
+    });
+    return alias;
+  }
+
   /** Whether a rendered face answered through this source alias (§2.4). */
   usedAlias(alias: string): boolean {
     return this.#usedAliases.has(alias);
@@ -2538,7 +2606,7 @@ class NominalFaces {
    * where in the module a face happens to sit.
    */
   mintedLines(): readonly { readonly line: string; readonly specifier: string }[] {
-    return [...this.#minted.values()]
+    return [...new Set(this.#minted.values())]
       .sort((left, right) =>
         left.specifier === right.specifier
           ? (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
@@ -2556,13 +2624,20 @@ class NominalFaces {
     if (settled !== undefined) return settled.local;
     const home = this.#homes?.get(key);
     if (home === undefined || this.#path === undefined) return declared;
+    const specifier = relativeSpecifier(this.#path, home.path);
+    // One export, one binding: a home's type and its constraint's namespace
+    // spelled alike are one exported name, and one import binds every meaning
+    // it has (#886).
+    const shared = [...this.#minted.values()].find((entry) =>
+      entry.name === home.name && entry.specifier === specifier
+    );
+    if (shared !== undefined) {
+      this.#minted.set(key, shared);
+      return shared.local;
+    }
     const local = this.#probe(home.name);
     this.#taken.add(local);
-    this.#minted.set(key, {
-      local,
-      name: home.name,
-      specifier: relativeSpecifier(this.#path, home.path),
-    });
+    this.#minted.set(key, { local, name: home.name, specifier });
     return local;
   }
 
@@ -2723,6 +2798,7 @@ function importNameIdentity(name: Resolved.ImportName): string | undefined {
 function renderedFaceTypes(
   module: Core.Module,
   specializations: readonly FundamentalSpecialization[],
+  published: ReadonlySet<string>,
 ): readonly Typed.Type[] {
   const types: Typed.Type[] = [];
   for (const item of module.items) {
@@ -2798,7 +2874,7 @@ function renderedFaceTypes(
       }
       case "ConstraintDeclaration":
         // `emit`'s condition: the dictionary interface's member faces.
-        if (!publishesDictionaryInterface(item)) continue;
+        if (!published.has(item.identity)) continue;
         for (const member of item.members) types.push(member.binding.scheme.type);
         continue;
       default:
@@ -2932,9 +3008,10 @@ function qualifyingAliases(
   own: ReadonlyMap<string, string>,
   imported: ReadonlyMap<string, string>,
   specializations: readonly FundamentalSpecialization[],
+  published: ReadonlySet<string>,
 ): readonly string[] {
   const occurrences: FaceQualifier[] = [];
-  for (const type of renderedFaceTypes(module, specializations)) {
+  for (const type of renderedFaceTypes(module, specializations, published)) {
     faceQualifiers(type, occurrences);
   }
   const pinned = pinnedHomeKeys(prelude);
@@ -3088,6 +3165,7 @@ function declarationAliasPlan(
 function declarationTopLevelNames(
   module: Core.Module,
   namespaceAliases: readonly string[],
+  published: ReadonlySet<string>,
 ): ReadonlySet<string> {
   const names = new Set<string>(namespaceAliases);
   for (const item of module.items) {
@@ -3121,7 +3199,7 @@ function declarationTopLevelNames(
         continue;
       case "ConstraintDeclaration":
         // FFI Part 9 §2.1: the dictionary interface's namespace.
-        if (publishesDictionaryInterface(item)) names.add(item.name);
+        if (published.has(item.identity)) names.add(item.name);
         continue;
       default:
         continue;
@@ -13132,6 +13210,8 @@ class DeclarationEmitter {
   readonly #opaqueBrands: ReadonlyMap<string, string>;
   /** Each published dictionary interface's brand, by constraint identity. */
   readonly #dictionaryBrands: ReadonlyMap<string, string>;
+  /** The constraints whose dictionary interface this file declares, by identity. */
+  readonly #published: ReadonlySet<string>;
   /** The prelude identities and runtime faces this `.d.ts` renders through. */
   readonly #faces: DeclarationFaces;
   readonly #docs: DocIndex;
@@ -13144,7 +13224,9 @@ class DeclarationEmitter {
     this.#module = module;
     this.#unsafeModuleLocals = unsafeModuleLocalPlan(module);
     this.#opaqueBrands = opaqueBrandNames(module);
-    this.#dictionaryBrands = dictionaryBrandNames(module, this.#opaqueBrands);
+    const published = publishedIdentities(module, options.nominalHomes);
+    this.#published = published;
+    this.#dictionaryBrands = dictionaryBrandNames(module, this.#opaqueBrands, published);
     // Hoisted above the alias set because that set has to know which constrained
     // exports render a face at all, and this is what decides it. A pure function
     // of the module and the program's candidate rows, so it settles here as
@@ -13161,7 +13243,7 @@ class DeclarationEmitter {
     const own = declaredNominals(module);
     const imported = importedNominals(module);
     const prelude = preludeIds(module);
-    const aliases = qualifyingAliases(module, prelude, own, imported, plan.specializations);
+    const aliases = qualifyingAliases(module, prelude, own, imported, plan.specializations, published);
     // **The brands are settled first and then contest everything after them.**
     // A brand is derived from a declared name, so it is as much a property of
     // the module as the declaration is — but it is emitted, `declare const
@@ -13177,12 +13259,13 @@ class DeclarationEmitter {
     ];
     const aliasLocals = declarationAliasPlan(
       aliases,
-      new Set([...declarationTopLevelNames(module, []), ...brands]),
+      new Set([...declarationTopLevelNames(module, [], published), ...brands]),
     );
     const universe = new Set([
       ...declarationTopLevelNames(
         module,
         aliases.map((alias) => aliasLocals.get(alias) ?? alias),
+        published,
       ),
       ...brands,
     ]);
@@ -13222,7 +13305,9 @@ class DeclarationEmitter {
       nominals: new NominalFaces({
         fileId: module.fileId,
         own,
-        ownConstraints: new Map(publishedConstraints(module).map((item) => [item.identity, item.name])),
+        ownConstraints: new Map(
+          publishedConstraints(module, published).map((item) => [item.identity, item.name]),
+        ),
         imported,
         aliasLocals: new Map(aliases.map((alias) => [alias, aliasLocals.get(alias) ?? alias])),
         prelude: new PreludeTypeFaces(module.preludeTypeImports, taken),
@@ -13309,7 +13394,7 @@ class DeclarationEmitter {
       if (item.kind === "ExternImport") continue;
       if (item.kind === "PatternAlias") continue;
       if (item.kind === "ConstraintDeclaration") {
-        if (!publishesDictionaryInterface(item)) continue;
+        if (!this.#published.has(item.identity)) continue;
         declarations.push(...this.#dictionaryInterface(item));
         isExternalModule = true;
         continue;
@@ -13675,30 +13760,39 @@ class DeclarationEmitter {
     const subject = memberSubject(item);
     const bound = typeVariableNames([subject]);
     const parameter = bound.get(subject)!;
-    const lines = [
+    // The body renders inside the namespace, where `Dictionary` is the
+    // interface: a type the file spells so is reached through an alias the
+    // body owes, written ahead of the brand (`NominalFaces.unshadowed`).
+    const { lines: body, aliases } = this.#faces.nominals.withinDictionaryNamespace(() => {
+      const rows: string[] = [];
+      for (const base of item.baseConstraints) {
+        const namespace = this.#faces.nominals.constraint(base.identity, base.name);
+        rows.push(`    readonly ${base.slot}: ${namespace}.Dictionary<${parameter}>;`);
+      }
+      for (const member of item.members) {
+        const type = member.binding.scheme.type;
+        const names = declarationParameterNames(
+          member.parameters,
+          type.kind === "Function" ? type.parameters.length : 0,
+        );
+        rows.push(
+          ...this.#docs.lines(member.span, "    ", memberFaceDoc(member, subject), true),
+          `    readonly ${member.binding.name}: ${renderArrowFace(type, bound, names, this.#faces)};`,
+        );
+      }
+      return rows;
+    });
+    return [
+      ...aliases,
       `declare const ${brand}: unique symbol;`,
       ...this.#docs.lines(item.span, "", [], true),
       `export declare namespace ${item.name} {`,
       `  interface Dictionary<${parameter}> {`,
       `    readonly [${brand}]: ${parameter};`,
+      ...body,
+      "  }",
+      "}",
     ];
-    for (const base of item.baseConstraints) {
-      const namespace = this.#faces.nominals.constraint(base.identity, base.name);
-      lines.push(`    readonly ${base.slot}: ${namespace}.Dictionary<${parameter}>;`);
-    }
-    for (const member of item.members) {
-      const type = member.binding.scheme.type;
-      const names = declarationParameterNames(
-        member.parameters,
-        type.kind === "Function" ? type.parameters.length : 0,
-      );
-      lines.push(
-        ...this.#docs.lines(member.span, "    ", memberFaceDoc(member, subject), true),
-        `    readonly ${member.binding.name}: ${renderArrowFace(type, bound, names, this.#faces)};`,
-      );
-    }
-    lines.push("  }", "}");
-    return lines;
   }
 
   /**
@@ -13730,20 +13824,60 @@ class DeclarationEmitter {
 type SourceEntry = ItemEntry | CommentEntry;
 
 /**
- * Whether one constraint declaration publishes a dictionary interface (FFI
- * Part 9 §2): exported, and declaring no implied type. A constraint with an
- * implied type cannot bound a type variable in v1, so nothing can ask for its
- * evidence and no interface is owed; TypeScript could only spell the implied
- * type as a second parameter, an ABI no ruling has chosen (#886).
+ * The constraints this module's `.d.ts` declares a dictionary interface for
+ * (FFI Part 9 §2), by identity.
+ *
+ * A constraint publishes one when it is exported, declares no implied type,
+ * and every base constraint publishes one too, wherever it is declared. An
+ * implied type has no TypeScript spelling an ABI has chosen, and nothing can
+ * ask for such a constraint's evidence in v1 (#886, D3). A base that publishes
+ * no interface — unexported, implied-typed, or itself over such a base — would
+ * leave its slot with no nameable type, so the extending constraint publishes
+ * none either, silently. That is an interim rule: whether an exported
+ * constraint over a private base is refused or published some other way is a
+ * language decision not yet made.
+ *
+ * A base declared elsewhere is read from `nominalHomes`, which records an
+ * exported constraint without implied types with its own bases' identities;
+ * the walk follows them from home to home. Outside `compileProject` there is
+ * no table, and a constraint over a base declared elsewhere publishes nothing
+ * rather than a name the file cannot bind.
  */
-function publishesDictionaryInterface(item: Core.ConstraintItem): boolean {
-  return item.exported && item.impliedTypes.length === 0;
+function publishedIdentities(
+  module: Core.Module,
+  homes: ReadonlyMap<string, NominalHome> | undefined,
+): ReadonlySet<string> {
+  const own = new Map<string, Core.ConstraintItem>();
+  for (const item of module.items) {
+    if (item.kind === "ConstraintDeclaration") own.set(item.identity, item);
+  }
+  const settled = new Map<string, boolean>();
+  const publishes = (identity: string): boolean => {
+    const known = settled.get(identity);
+    if (known !== undefined) return known;
+    // A cycle is refused by the checker; inside one, nothing publishes.
+    settled.set(identity, false);
+    const item = own.get(identity);
+    const answer = item !== undefined
+      ? item.exported && item.impliedTypes.length === 0 &&
+        item.baseConstraints.every((base) => publishes(base.identity))
+      : (() => {
+        const home = homes?.get(constraintHomeKey(identity));
+        return home?.bases !== undefined && home.bases.every(publishes);
+      })();
+    settled.set(identity, answer);
+    return answer;
+  };
+  return new Set([...own.keys()].filter(publishes));
 }
 
 /** The constraints whose dictionary interface this module's `.d.ts` declares. */
-function publishedConstraints(module: Core.Module): readonly Core.ConstraintItem[] {
+function publishedConstraints(
+  module: Core.Module,
+  published: ReadonlySet<string>,
+): readonly Core.ConstraintItem[] {
   return module.items.flatMap((item) =>
-    item.kind === "ConstraintDeclaration" && publishesDictionaryInterface(item) ? [item] : []
+    item.kind === "ConstraintDeclaration" && published.has(item.identity) ? [item] : []
   );
 }
 
@@ -13762,13 +13896,14 @@ function publishedConstraints(module: Core.Module): readonly Core.ConstraintItem
 function dictionaryBrandNames(
   module: Core.Module,
   opaque: ReadonlyMap<string, string>,
+  published: ReadonlySet<string>,
 ): ReadonlyMap<string, string> {
   const taken = new Set([
     ...module.symbols.map(({ name }) => name),
-    ...declarationTopLevelNames(module, []),
+    ...declarationTopLevelNames(module, [], published),
     ...opaque.values(),
   ]);
-  return new Map(publishedConstraints(module).map((item) => {
+  return new Map(publishedConstraints(module, published).map((item) => {
     const base = `${item.name.charAt(0).toLowerCase()}${item.name.slice(1)}DictionaryBrand`;
     let candidate = base;
     let suffix = 1;
@@ -17994,9 +18129,10 @@ function renderNominal(
   variables: ReadonlyMap<Typed.TypeVariableId, string>,
   faces: DeclarationFaces,
 ): string {
+  const spelled = faces.nominals.unshadowed(local, args.length);
   return args.length === 0
-    ? local
-    : `${local}<${args.map((argument) =>
+    ? spelled
+    : `${spelled}<${args.map((argument) =>
       renderType(argument, variables, faces, false)
     ).join(", ")}>`;
 }
