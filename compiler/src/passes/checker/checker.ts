@@ -45982,11 +45982,22 @@ class Checker {
       readonly resultRow: boolean;
       /** A bare row inside it, which closing it closes. */
       readonly nestedBare: boolean;
+      /**
+       * Under an invariant type argument, or one whose variance is not known:
+       * the record travels both ways, or no one can say which, so the advice
+       * closes it and offers no edit.
+       */
+      readonly unsure: boolean;
     }
     const handedBare: Row[] = [];
     const built: Built[] = [];
-    /** Handed records with a tail: a written name, or a bare one this report names. */
-    const handedTailed: { readonly record: Resolved.RecordTypeAnnotation; readonly name: string | Row }[] = [];
+    /**
+     * The handed records with a tail (a written name, or a bare one this
+     * report names) that the body **holds**: in a parameter's type under no
+     * arrow and under no argument read backwards, so the body has the record
+     * without calling anything. Only these can be passed on as a built record.
+     */
+    const heldTailed: { readonly record: Resolved.RecordTypeAnnotation; readonly name: string | Row }[] = [];
     const taken = new Set<string>();
     const order: Resolved.RecordTypeAnnotation[] = [];
     const dotOf = (record: Resolved.RecordTypeAnnotation): number | undefined => {
@@ -46005,34 +46016,103 @@ class Checker {
       if (annotation.kind === "Record" && annotation.tail !== undefined) taken.add(annotation.tail);
       if (annotation.kind === "TypeVariable") taken.add(annotation.name);
       for (const child of annotationChildren(annotation)) names(child);
+      if (annotation.kind === "ExternType") for (const child of annotation.arguments) names(child);
     };
-    const visit = (annotation: Resolved.TypeAnnotation, handed: boolean, resultRow: boolean): void => {
+    /** A type argument's declared variance, by the checker's own table. */
+    const argumentVariance = (annotation: Resolved.TypeAnnotation, index: number): Variance => {
+      switch (annotation.kind) {
+        case "Union":
+          return this.#variance.effectiveUnion(annotation.union, index);
+        case "RecordDeclaration":
+          return this.#variance.effectiveRecord(annotation.record, index);
+        case "ExternType":
+          return this.#variance.externClaim(annotation.externType, index);
+        // A JavaScript collection is written through a live reference on the
+        // other side, whatever its type's claim: both ways, so unsure.
+        case "Array":
+        case "JsSet":
+        case "JsMap":
+          return "inv";
+        case "Vector":
+        case "Set":
+        case "Node":
+        case "Nullable":
+        case "Map":
+          return this.#variance.kindClaim(annotation.kind, index);
+        default:
+          return "inv";
+      }
+    };
+    const typeArguments = (annotation: Resolved.TypeAnnotation): readonly Resolved.TypeAnnotation[] | undefined => {
+      switch (annotation.kind) {
+        case "Union":
+        case "RecordDeclaration":
+        case "ExternType":
+          return annotation.arguments;
+        case "Vector":
+        case "Set":
+        case "Array":
+        case "JsSet":
+        case "Node":
+          return [annotation.element];
+        case "Nullable":
+          return [annotation.value];
+        case "Map":
+        case "JsMap":
+          return [annotation.key, annotation.value];
+        default:
+          return undefined;
+      }
+    };
+    const visit = (
+      annotation: Resolved.TypeAnnotation,
+      handed: boolean,
+      resultRow: boolean,
+      held: boolean,
+      unsure: boolean,
+    ): void => {
       if (annotation.kind === "Record" && annotation.open) {
         if (annotation.tail === undefined) {
           order.push(annotation);
-          if (!handed) {
+          if (!handed || unsure) {
             // A built row is closed or kept whole; what it nests goes with it.
-            built.push({ record: annotation, dot: dotOf(annotation), resultRow, nestedBare: containsBare(annotation) });
+            built.push({
+              record: annotation,
+              dot: dotOf(annotation),
+              resultRow: resultRow && !unsure,
+              nestedBare: containsBare(annotation),
+              unsure,
+            });
             return;
           }
           const row = { record: annotation, dot: dotOf(annotation) };
           handedBare.push(row);
-          handedTailed.push({ record: annotation, name: row });
-        } else if (handed) {
-          handedTailed.push({ record: annotation, name: annotation.tail });
+          if (held) heldTailed.push({ record: annotation, name: row });
+        } else if (handed && held && !unsure) {
+          heldTailed.push({ record: annotation, name: annotation.tail });
         }
       }
       if (annotation.kind === "Function") {
-        for (const parameter of annotation.parameters) visit(parameter, !handed, false);
-        visit(annotation.result, handed, false);
+        for (const parameter of annotation.parameters) visit(parameter, !handed, false, false, unsure);
+        visit(annotation.result, handed, false, false, unsure);
         return;
       }
-      for (const child of annotationChildren(annotation)) visit(child, handed, resultRow);
+      const argumentsOf = typeArguments(annotation);
+      if (argumentsOf !== undefined) {
+        argumentsOf.forEach((argument, index) => {
+          const variance = argumentVariance(annotation, index);
+          if (variance === "co" || variance === "unused") visit(argument, handed, resultRow, held, unsure);
+          else if (variance === "contra") visit(argument, !handed, false, false, unsure);
+          else visit(argument, handed, false, false, true);
+        });
+        return;
+      }
+      for (const child of annotationChildren(annotation)) visit(child, handed, resultRow, held, unsure);
     };
     const parameters = member.parameters.flatMap(({ annotation }) => annotation === undefined ? [] : [annotation]);
     for (const annotation of [...parameters, member.returnAnnotation]) names(annotation);
-    for (const annotation of parameters) visit(annotation, true, false);
-    visit(member.returnAnnotation, false, true);
+    for (const annotation of parameters) visit(annotation, true, false, true, false);
+    visit(member.returnAnnotation, false, true, false, false);
     const first = order.slice().sort((left, right) => left.span.start.offset - right.span.start.offset)[0];
     if (first === undefined) return false;
     const nextName = (): string => {
@@ -46068,10 +46148,10 @@ class Checker {
     // writes the same fields, and nothing bare nests inside it.
     const shared = new Map<Built, string>();
     for (const row of built) {
-      if (row.nestedBare) continue;
+      if (row.nestedBare || row.unsure) continue;
       const own = fields(row.record);
       if (own === undefined) continue;
-      const matches = handedTailed.filter(({ record }) => fields(record) === own);
+      const matches = heldTailed.filter(({ record }) => fields(record) === own);
       if (matches.length !== 1) continue;
       const { name } = matches[0]!;
       shared.set(row, typeof name === "string" ? name : freshNames.get(name)!);
@@ -46083,16 +46163,20 @@ class Checker {
         ?.replace(/,?\s*\.\.\.(?![A-Za-z0-9_])\s*,?(?=\s*\})/gu, "")
         .replace(/,(\s*\})/gu, "$1");
     };
+    // A row a `type` alias writes is the alias's to change: advised apart.
+    const viaAlias = (row: Row): boolean => row.record.throughAlias !== undefined;
+    const plainFresh = [...freshNames].filter(([row]) => !viaAlias(row));
+    const plainClosed = closed.filter((row) => !viaAlias(row));
     // The header, or one record of it, with every piece of advice applied.
     const rewrite = (span: Source.Span): string | undefined => {
       const text = this.#sourceSlice(span);
       if (text === undefined) return undefined;
       const pieces: { readonly start: number; readonly end: number; readonly text: string }[] = [];
-      for (const [row, name] of [...freshNames, ...shared]) {
+      for (const [row, name] of [...plainFresh, ...shared]) {
         if (row.dot === undefined) return undefined;
         pieces.push({ start: row.dot + 3, end: row.dot + 3, text: name });
       }
-      for (const row of closed) {
+      for (const row of plainClosed) {
         const text = closedText(row.record);
         if (text === undefined) return undefined;
         pieces.push({ start: row.record.span.start.offset, end: row.record.span.end.offset, text });
@@ -46114,33 +46198,52 @@ class Checker {
     const HEAD = "`...` in a member header has no body to solve it";
     const CLOSE = "a record the body builds has exactly the fields it writes, so write them in full";
     const clauses: string[] = [];
-    if (freshNames.size > 0) clauses.push(freshNames.size === 1 ? "name the tail" : "name each tail");
+    if (plainFresh.length > 0) clauses.push(plainFresh.length === 1 ? "name the tail" : "name each tail");
     if (shared.size > 0) {
       const where = [...shared.keys()].every(({ resultRow }) => resultRow)
         ? "where the result keeps the parameter's fields"
         : "where the body passes the parameter's record on";
-      clauses.push(`${freshNames.size > 0 ? "and write the same name" : "write the parameter's tail"} ${where}`);
+      clauses.push(`${plainFresh.length > 0 ? "and write the same name" : "write the parameter's tail"} ${where}`);
     }
-    if (closed.length > 0) clauses.push(`${clauses.length > 0 ? "and " : ""}${CLOSE}`);
-    const alias = [...handedBare, ...built].find(({ record }) => record.throughAlias !== undefined)?.record.throughAlias;
-    const header = rewrite({ ...member.binding.span, end: member.returnAnnotation.span.end });
+    if (plainClosed.length > 0) clauses.push(`${clauses.length > 0 ? "and " : ""}${CLOSE}`);
+    const plainHanded = handedBare.filter((row) => !viaAlias(row));
     let shown: string | undefined;
-    if (alias === undefined) {
+    if (clauses.length > 0) {
       // One record says it where every bare tail is inside the first's.
-      if (built.length === 0 && handedBare.every(({ record }) => spanWithin(record.span, first.span))) {
-        shown = rewrite(first.span);
-      } else if (handedBare.length === 0 && shared.size === 0 && closed.length === 1) {
-        shown = closedText(closed[0]!.record);
+      const firstPlain = order
+        .filter((record) => record.throughAlias === undefined)
+        .sort((left, right) => left.span.start.offset - right.span.start.offset)[0]!;
+      if (built.length === 0 && plainHanded.every(({ record }) => spanWithin(record.span, firstPlain.span))) {
+        shown = rewrite(firstPlain.span);
+      } else if (plainHanded.length === 0 && shared.size === 0 && plainClosed.length === 1 && closed.length === 1) {
+        shown = closedText(plainClosed[0]!.record);
       } else {
-        shown = header;
+        shown = rewrite({ ...member.binding.span, end: member.returnAnnotation.span.end });
       }
     }
-    const message = alias !== undefined
-      ? `${HEAD}, and \`${alias}\` writes one; ` +
-        (built.some(({ record }) => record.throughAlias === alias)
-          ? `${CLOSE} in \`${alias}\`'s place`
-          : `write the record here with its tail named, as \`...${[...freshNames.values()][0] ?? "q"}\``)
-      : `${HEAD}; ${clauses.join(", ")}${shown === undefined ? "" : `: \`${unwrapped(shown)}\``}`;
+    // Where the text cannot be rewritten (a comment beside a `...`, say), the
+    // names are still said, so the reader always knows what to write.
+    const spoken = [...new Set([...plainFresh, ...shared].map(([, name]) => name))]
+      .map((name) => `\`...${name}\``)
+      .join(", ");
+    const advice = clauses.length === 0
+      ? undefined
+      : `${clauses.join(", ")}${
+        shown !== undefined ? `: \`${unwrapped(shown)}\`` : spoken === "" ? "" : `, as ${spoken}`
+      }`;
+    const aliasRow = [...handedBare, ...built].find(viaAlias);
+    const alias = aliasRow?.record.throughAlias;
+    const aliasAdvice = aliasRow === undefined
+      ? undefined
+      : built.includes(aliasRow as Built)
+      ? advice === undefined
+        ? `\`${alias}\` writes one; ${CLOSE} in \`${alias}\`'s place`
+        : `\`${alias}\` writes one in a record the body builds, which has exactly the fields it writes, ` +
+          `so write them in full in \`${alias}\`'s place`
+      : `\`${alias}\` writes one; write the record here with its tail named, as \`...${freshNames.get(aliasRow)!}\``;
+    const message = advice === undefined
+      ? `${HEAD}, and ${aliasAdvice!}`
+      : `${HEAD}; ${advice}${aliasAdvice === undefined ? "" : `; and ${aliasAdvice}`}`;
     const source = this.#sourceText;
     const offerable = source !== undefined && alias === undefined && closed.length === 0 &&
       [...freshNames.keys(), ...shared.keys()].every(({ dot }) => dot !== undefined);

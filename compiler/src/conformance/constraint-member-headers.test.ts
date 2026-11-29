@@ -342,6 +342,116 @@ describe("#1648 a bare `...` in a member header is refused", () => {
     });
   });
 
+  // A built record keeps only a tail the body holds without calling anything;
+  // a type argument is read by its declared variance, and one read both ways,
+  // or a JavaScript collection's, is closed with no edit.
+  describe("what the body holds, and type arguments", () => {
+    const SINK = "union Sink(t) = Sink((t) -> Unit)\n";
+
+    test.each([
+      [
+        "a callback's own result is no tail to share: its argument closes",
+        "",
+        "m(x: a, f: ({n: Int, ...}) -> {n: Int, ...}) -> Int",
+        NAMED_CLOSED("m(x: a, f: ({n: Int}) -> {n: Int, ...q}) -> Int"),
+        "m(x: a, f: ({n: Int}) -> {n: Int, ...q}) -> Int",
+        "m(x, f) = f({n = x}).n",
+        "m(one, (r) => {n = r.n + 1, z = 0}) + m(one, (r) => {n = r.n, s = \"s\"})",
+        3,
+      ],
+      [
+        "a record put into a contravariant argument is built: it closes",
+        SINK,
+        "m(x: a, s: Sink({n: Int, ...})) -> Int",
+        CLOSE("{n: Int}"),
+        "m(x: a, s: Sink({n: Int})) -> Int",
+        "m(x, s) =\n        let Sink(f) = s\n        f({n = x})\n        x",
+        "m(one, Sink((r) => ())) + m(one, Sink((r) => ()))",
+        2,
+      ],
+      [
+        "a JavaScript collection's argument is read both ways: it closes",
+        "",
+        "m(x: a, s: Array({n: Int, ...})) -> Int",
+        CLOSE("{n: Int}"),
+        "m(x: a, s: Array({n: Int})) -> Int",
+        "m(x, s) = x",
+        "one",
+        1,
+      ],
+      [
+        "an alias's built record and a bare parameter tail: both said, in one report",
+        "type Row = {n: Int, ...}\n",
+        "m(x: a, r: {n: Int, ...}) -> Row",
+        "`...` in a member header has no body to solve it; name the tail: `m(x: a, r: {n: Int, ...q}) -> Row`; " +
+          "and `Row` writes one in a record the body builds, which has exactly the fields it writes, so write " +
+          "them in full in `Row`'s place",
+        "m(x: a, r: {n: Int, ...q}) -> {n: Int}",
+        "m(x, r) = {n = r.n + x}",
+        "m(one, {n = 1, z = 2}).n + m(one, {n = 1}).n",
+        4,
+      ],
+    ])("%s", async (_what, prefix, header, message, advised, honor, use, out) => {
+      const { diagnostics } = compileMain(`module Main\n${prefix}constraint C<a> =\n    ${header}\n`);
+      expect(diagnostics.map(({ message: text }) => text)).toEqual([message]);
+      expect(diagnostics[0]!.fixes).toBeUndefined();
+      expect(await runMain(
+        `module Main\n${prefix}constraint C<a> =\n    ${advised}\nhonor C<Int> =\n    ${honor}\n` +
+        `let one: Int = 1\nexport let out: Int = ${use}\n`,
+      )).toMatchObject({ out });
+    });
+
+    test.each([
+      [
+        "a record taken out of a contravariant result is handed: it is named",
+        SINK,
+        "m(x: a) -> Sink({n: Int, ...})",
+        BARE("{n: Int, ...q}"),
+        "m(x: a) -> Sink({n: Int, ...q})",
+        "m(x) = Sink((r) => ())",
+        "let Sink(f) = m(one)\n    f({n = 1, z = 2})\n    let Sink(g) = m(one)\n    g({n = 1, s = \"s\"})\n    3",
+        3,
+      ],
+      [
+        "a covariant argument keeps its side: a `Vector`'s record passes on into an `Option`",
+        "",
+        "m(x: a, v: Vector({n: Int, ...})) -> Option({n: Int, ...})",
+        SHARED("m(x: a, v: Vector({n: Int, ...q})) -> Option({n: Int, ...q})"),
+        "m(x: a, v: Vector({n: Int, ...q})) -> Option({n: Int, ...q})",
+        "m(x, v) = Vector.first(v)",
+        "Option.defaultValue(m(one, [{n = 1, z = 5}]), {n = 0, z = 0}).z + " +
+          "Option.defaultValue(m(one, [{n = 2, w = True}]), {n = 0, w = False}).n",
+        7,
+      ],
+    ])("%s: the edit writes the advice", async (_what, prefix, header, message, advised, honor, use, out) => {
+      const source = `module Main\n${prefix}constraint C<a> =\n    ${header}\nhonor C<Int> =\n    ${honor}\n` +
+        `let one: Int = 1\nexport let out: Int =\n    ${use}\n`;
+      const { diagnostics } = compileMain(source);
+      expect(diagnostics.map(({ message: text }) => text)).toEqual([message]);
+      const fixed = repaired(source, diagnostics[0]!);
+      expect(fixed).toContain(`    ${advised}\n`);
+      expect(await runMain(fixed)).toMatchObject({ out });
+    });
+
+    test("where the header's text cannot be rewritten, the advice still says the name", async () => {
+      const header = (tail: string): string =>
+        `    m(x: a, r: {n: Int, ...${tail} -- more\n    }) -> {n: Int, ...${tail}}\n`;
+      const { diagnostics } = compileMain("module Main\nconstraint C<a> =\n" + header(""));
+      expect(diagnostics.map(({ message }) => message)).toEqual([
+        "`...` in a member header has no body to solve it; name the tail, and write the same name where the " +
+          "result keeps the parameter's fields, as `...q`",
+      ]);
+      expect(diagnostics[0]!.fixes).toBeUndefined();
+      expect(await runMain(
+        "module Main\nconstraint C<a> =\n" + header("q") +
+        "honor C<Int> =\n    m(x, r) = r\n" +
+        "let one: Int = 1\n" +
+        "export let out: Int = m(one, {n = 1, z = 5}).z\n" +
+        "export let more: String = m(one, {n = 2, w = \"s\"}).w\n",
+      )).toMatchObject({ out: 5, more: "s" });
+    });
+  });
+
   test("an unmentioned subject is reported beside the bare tail, in one round", () => {
     expect(projectDiagnostics("module Main\nconstraint C<a> =\n    m(r: {n: Int, ...}) -> Int\n")).toEqual([
       "the member `m` does not mention `C`'s subject `a`, so no call can determine which `C` instance " +
