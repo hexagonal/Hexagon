@@ -45468,25 +45468,36 @@ class Checker {
         // as the carrier gate above already has it — item 7 names *exported*
         // members, and a constraint that never crosses keeps its open rows
         // like any other Hexagon-to-Hexagon signature.
+        //
+        // One report per written tail (#886): a header's `...q` is one
+        // variable wherever it is written, so `m(r: {n: Int, ...q}) -> {n: Int,
+        // ...q}` is one mistake, reported at its first position. A later
+        // position whose item-7 report would name the same tail says nothing;
+        // item 7 speaks first at a seat, so nothing else is hidden there that
+        // the repair does not then show.
         for (const member of item.members) {
           const signature = this.#prune(this.#scheme(member.binding.symbol).type);
           if (signature.kind !== "Function") continue;
+          const reportedTails = new Set<Variable>();
+          const refuse = (type: Mono, span: Source.Span): void => {
+            const found = this.#findCapturedCollection(type);
+            // Only where the seat's report is item 7's: a row already in error
+            // draws none, and the seat speaks of what else it found.
+            const tail = found.open === undefined || this.#rowInError(found.open)
+              ? undefined
+              : this.#normalizeRecord(found.open).tail;
+            if (tail !== undefined && reportedTails.has(tail)) return;
+            const message = this.#capturedRefusalMessage(type, found, undefined, "declaration");
+            if (message === undefined) return;
+            if (tail !== undefined) reportedTails.add(tail);
+            this.#diagnostics.add({ severity: "error", message, primary: span });
+          };
           if (signature.parameters.length === member.parameters.length) {
             for (const [index, parameter] of member.parameters.entries()) {
-              this.#refuseCapturedPosition(
-                signature.parameters[index]!,
-                parameter.annotation?.span ?? member.span,
-                undefined,
-                "declaration",
-              );
+              refuse(signature.parameters[index]!, parameter.annotation?.span ?? member.span);
             }
           }
-          this.#refuseCapturedPosition(
-            signature.result,
-            member.returnAnnotation.span,
-            undefined,
-            "declaration",
-          );
+          refuse(signature.result, member.returnAnnotation.span);
         }
       }
       // `Node` also has no public form when it hides in an *exported* algebraic
@@ -47024,14 +47035,20 @@ class Checker {
         // here. A reader holding the name alone can only re-derive the identity
         // through its own scope, which is the miscompile §6.2 forbids.
         //
-        // Published for completeness, not for a reader: the checker's own base
-        // walk takes the pairing off the *Resolved* declaration, which is what
-        // `visibleConstraints` carries across a module boundary. See
-        // `Typed.DeclaredBaseConstraint` for why it is published anyway.
-        baseConstraints: item.baseConstraints.map((name, index) => ({
-          name,
-          identity: item.baseConstraintIdentities[index]!,
-        })),
+        // The checker's own base walk takes the pairing off the *Resolved*
+        // declaration, which is what `visibleConstraints` carries across a
+        // module boundary. This copy's reader is the `.d.ts` dictionary
+        // interface (FFI Part 9 §7.1), and the slot it names comes from
+        // `#baseConstraintSlots`, the seat `#honorBaseConstraints` writes an
+        // honor block's base evidence from, so the interface's field and the
+        // JavaScript dictionary's key are one answer (#725). An entry with no
+        // slot there belongs to a list already refused; it keeps its word.
+        baseConstraints: ((slots) =>
+          item.baseConstraints.map((name, index) => ({
+            name,
+            identity: item.baseConstraintIdentities[index]!,
+            slot: slots[index]?.slot ?? name,
+          })))(this.#baseConstraintSlots(item.identity)),
         impliedTypes: item.impliedTypes.map((impliedType) => ({
           name: impliedType.name,
           type: this.#publicType(

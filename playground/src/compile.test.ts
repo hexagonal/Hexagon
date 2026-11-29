@@ -1489,10 +1489,12 @@ describe("the `.d.ts` pane shows the shipped declaration file", () => {
     expect(response.exportsNothing).toBe(false);
   });
 
-  test("a module whose only export is a constraint ships `export {};`, and the pane says why", () => {
-    // A constraint publishes no TypeScript declaration, so the module exports
-    // and its file is still the bare module marker.
-    const buffer = `${MAIN}export constraint Sized<a> =\n    size(x: a) -> Int\n`;
+  test("a module whose only export is a constraint with an implied type ships `export {};`, and the pane says why", () => {
+    // An exported constraint publishes its dictionary interface (FFI Part 9
+    // §2, #886), but one declaring an implied type publishes none: nothing can
+    // ask for its evidence in v1. So the module exports, and its file is still
+    // the bare module marker.
+    const buffer = `${MAIN}export constraint Sized<c> =\n    type Part\n    parts(x: c) -> Vector(Part)\n`;
     const response = compileSource(69, buffer);
 
     expect(response).toMatchObject({ kind: "compile-success", diagnostics: [] });

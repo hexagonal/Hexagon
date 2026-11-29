@@ -45,6 +45,7 @@ import {
   emitDeclarations,
   emitJavaScript,
   emittedModuleSpecifier,
+  constraintHomeKey,
   type NominalHome,
   nominalHomeKey,
   runtimeDeclarationsText,
@@ -788,6 +789,10 @@ function recordNominalHomes(
           { name: declaration.localName, path },
         );
       }
+    } else if (item.kind === "ConstraintDeclaration" && item.exported) {
+      // FFI Part 9 §7.1: an extending constraint's interface names its base's
+      // `Base.Dictionary<a>`, imported from the base's home by identity.
+      nominalHomes.set(constraintHomeKey(item.identity), { name: item.name, path });
     }
   }
 }

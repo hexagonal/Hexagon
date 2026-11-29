@@ -948,6 +948,17 @@ export function nominalHomeKey(
   return `${kind}:${id}`;
 }
 
+/**
+ * `nominalHomes`' key for an exported **constraint**, by its declaration's
+ * identity (Constraints §5.1.1): the home an extending constraint's `.d.ts`
+ * imports the base's `Base.Dictionary<a>` from (FFI Part 9 §7.1, #886). One
+ * table with the nominals', because the import it answers is the same minted
+ * `import type { Name }` line and contests the same file's names.
+ */
+export function constraintHomeKey(identity: string): string {
+  return `constraint:${identity}`;
+}
+
 /** What a module at the source common root spells; see `runtimeSpecifier`. */
 const DEFAULT_RUNTIME_SPECIFIER = "./hex.js";
 
@@ -2392,6 +2403,11 @@ class NominalFaces {
   readonly #fileId: Source.FileId;
   /** Rung 1: every nominal this module declares, exported or not, by identity. */
   readonly #own: ReadonlyMap<string, string>;
+  /**
+   * Every constraint whose dictionary interface this file declares, by
+   * identity: the namespace a reference to it spells bare (FFI Part 9 §2.1).
+   */
+  readonly #ownConstraints: ReadonlyMap<string, string>;
   /** Rung 2: the local a source-written named import binds each identity under. */
   readonly #imported: ReadonlyMap<string, string>;
   /** Rung 3: each qualifying alias's *emitted* spelling, after any yield. */
@@ -2415,6 +2431,7 @@ class NominalFaces {
   constructor(options: {
     readonly fileId: Source.FileId;
     readonly own: ReadonlyMap<string, string>;
+    readonly ownConstraints: ReadonlyMap<string, string>;
     readonly imported: ReadonlyMap<string, string>;
     readonly aliasLocals: ReadonlyMap<string, string>;
     readonly prelude: PreludeTypeFaces;
@@ -2424,6 +2441,7 @@ class NominalFaces {
   }) {
     this.#fileId = options.fileId;
     this.#own = options.own;
+    this.#ownConstraints = options.ownConstraints;
     this.#imported = options.imported;
     this.#aliasLocals = options.aliasLocals;
     this.#prelude = options.prelude;
@@ -2471,6 +2489,25 @@ class NominalFaces {
       }
     }
     return this.#prelude.reference(identity) ?? this.#mint(key, declared);
+  }
+
+  /**
+   * The namespace one constraint's dictionary interface is spelled through —
+   * `Eq` in `Eq.Dictionary<a>` (FFI Part 9 §2.1, §7.1) — and the record that
+   * its line is owed.
+   *
+   * Two rungs of the five, because a constraint has no others to reach: this
+   * file declares the interface, and the namespace is bare (rung 1); or it does
+   * not, and the file mints a type-only named import of the namespace from the
+   * constraint's home (rung 5), under the same probe and into the same sorted
+   * lines as a nominal's. No named import binds a constraint (#762), and a
+   * module alias's `Lib.Describe` would read as a namespace inside a
+   * namespace, which is not the ruled spelling. Outside `compileProject` there
+   * is no home table, and the declared name is printed, as rung 5 prints it.
+   */
+  constraint(identity: string, declared: string): string {
+    return this.#ownConstraints.get(identity) ??
+      this.#mint(constraintHomeKey(identity), declared);
   }
 
   /** Whether a rendered face answered through this source alias (§2.4). */
@@ -2759,6 +2796,11 @@ function renderedFaceTypes(
         types.push(item.binding.scheme.type);
         continue;
       }
+      case "ConstraintDeclaration":
+        // `emit`'s condition: the dictionary interface's member faces.
+        if (!publishesDictionaryInterface(item)) continue;
+        for (const member of item.members) types.push(member.binding.scheme.type);
+        continue;
       default:
         continue;
     }
@@ -3029,8 +3071,10 @@ function declarationAliasPlan(
  *   alias's module alias — sit at seats the parser gates uppercase-start
  *   (`UpperName`). The guard starts lowercase, and a *user* export colliding
  *   with it is already the Part 8 §6.2 family's hard error (Part 7 §6), so the
- *   universe never has to route around it. A scheme that ever mints a
- *   lowercase-start spelling has to revisit this alongside the brands.
+ *   universe never has to route around it. The one lowercase-start spelling
+ *   minted, a dictionary interface's brand (`eqDictionaryBrand`, FFI Part 9
+ *   §2.2), ends in `DictionaryBrand`, which the guard does not; a scheme that
+ *   ever mints another has to revisit this alongside the brands.
  *
  * **The module's own items, never `module.symbols`.** That list also carries the
  * prelude's terms and every symbol a *namespace* alias reaches, and neither is a
@@ -3074,6 +3118,10 @@ function declarationTopLevelNames(
       case "Fun":
       case "Var":
         names.add(item.binding.name);
+        continue;
+      case "ConstraintDeclaration":
+        // FFI Part 9 §2.1: the dictionary interface's namespace.
+        if (publishesDictionaryInterface(item)) names.add(item.name);
         continue;
       default:
         continue;
@@ -4718,7 +4766,8 @@ class JavaScriptEmitter {
           );
         }
         // A constraint member's `.js` seat is the forwarder emitted for it; the
-        // dictionary type it also documents (§7.1) has no `.d.ts` form yet.
+        // dictionary type it also documents (§7.1) is the `.d.ts` interface
+        // `DeclarationEmitter` writes (FFI Part 9 §2, #886).
         return [
           ...this.#docs.lines(member.span, prefix, [], item.exported),
           `${prefix}const ${name} = ${arrowParameters(parameters)} => ${dictionary}.${member.binding.name}(${sourceParameters.join(", ")});`,
@@ -13081,6 +13130,8 @@ class DeclarationEmitter {
   /** §3.4's list, from the plan this file's faces were rendered from. */
   readonly #zeroEntryPointExports: readonly string[];
   readonly #opaqueBrands: ReadonlyMap<string, string>;
+  /** Each published dictionary interface's brand, by constraint identity. */
+  readonly #dictionaryBrands: ReadonlyMap<string, string>;
   /** The prelude identities and runtime faces this `.d.ts` renders through. */
   readonly #faces: DeclarationFaces;
   readonly #docs: DocIndex;
@@ -13093,6 +13144,7 @@ class DeclarationEmitter {
     this.#module = module;
     this.#unsafeModuleLocals = unsafeModuleLocalPlan(module);
     this.#opaqueBrands = opaqueBrandNames(module);
+    this.#dictionaryBrands = dictionaryBrandNames(module, this.#opaqueBrands);
     // Hoisted above the alias set because that set has to know which constrained
     // exports render a face at all, and this is what decides it. A pure function
     // of the module and the program's candidate rows, so it settles here as
@@ -13119,7 +13171,10 @@ class DeclarationEmitter {
     // candidate is a *foreign type's own name*, which can end in anything. A
     // foreign `PointBrand` minted beside an `opaque record Point` collided
     // silently — TS2440 and two TS2395s on a program with no Hexagon diagnostic.
-    const brands = emittedBrandNames(module, prelude, this.#opaqueBrands);
+    const brands = [
+      ...emittedBrandNames(module, prelude, this.#opaqueBrands),
+      ...this.#dictionaryBrands.values(),
+    ];
     const aliasLocals = declarationAliasPlan(
       aliases,
       new Set([...declarationTopLevelNames(module, []), ...brands]),
@@ -13167,6 +13222,7 @@ class DeclarationEmitter {
       nominals: new NominalFaces({
         fileId: module.fileId,
         own,
+        ownConstraints: new Map(publishedConstraints(module).map((item) => [item.identity, item.name])),
         imported,
         aliasLocals: new Map(aliases.map((alias) => [alias, aliasLocals.get(alias) ?? alias])),
         prelude: new PreludeTypeFaces(module.preludeTypeImports, taken),
@@ -13252,6 +13308,12 @@ class DeclarationEmitter {
       }
       if (item.kind === "ExternImport") continue;
       if (item.kind === "PatternAlias") continue;
+      if (item.kind === "ConstraintDeclaration") {
+        if (!publishesDictionaryInterface(item)) continue;
+        declarations.push(...this.#dictionaryInterface(item));
+        isExternalModule = true;
+        continue;
+      }
       if (item.kind === "PatternDeclaration") {
         if (!item.exported) continue;
         declarations.push(...this.#docs.lines(item.span, "", [], true));
@@ -13592,6 +13654,54 @@ class DeclarationEmitter {
   }
 
   /**
+   * One exported constraint's dictionary interface (FFI Part 9 §2, #886): its
+   * brand, then the type-only namespace named for the constraint holding
+   * `Dictionary<a>`, so every reference reads `Describe.Dictionary<a>` here and,
+   * through a minted `import type { Describe }`, in every other file.
+   *
+   * The rows, in order: the brand, whose slot carries the subject (§2.2); each
+   * base constraint's slot as a nested dictionary (§7.1), under the slot the
+   * checker minted for the honor blocks' base evidence (#725); then every
+   * member in declaration order, defaulted ones included, since the dictionary
+   * is the completed member set (§2.2). A member whose face carries a colour is
+   * one TypeScript arrow like any face, and its Hexagon face rides the
+   * documentation line beside the author's (Effects §10).
+   *
+   * The interface is inert in this stage: no handle, factory or generic
+   * edition is typed by it yet (§3–§5, Part 8), so it adds no JavaScript.
+   */
+  #dictionaryInterface(item: Core.ConstraintItem): string[] {
+    const brand = this.#dictionaryBrands.get(item.identity)!;
+    const subject = memberSubject(item);
+    const bound = typeVariableNames([subject]);
+    const parameter = bound.get(subject)!;
+    const lines = [
+      `declare const ${brand}: unique symbol;`,
+      ...this.#docs.lines(item.span, "", [], true),
+      `export declare namespace ${item.name} {`,
+      `  interface Dictionary<${parameter}> {`,
+      `    readonly [${brand}]: ${parameter};`,
+    ];
+    for (const base of item.baseConstraints) {
+      const namespace = this.#faces.nominals.constraint(base.identity, base.name);
+      lines.push(`    readonly ${base.slot}: ${namespace}.Dictionary<${parameter}>;`);
+    }
+    for (const member of item.members) {
+      const type = member.binding.scheme.type;
+      const names = declarationParameterNames(
+        member.parameters,
+        type.kind === "Function" ? type.parameters.length : 0,
+      );
+      lines.push(
+        ...this.#docs.lines(member.span, "    ", memberFaceDoc(member, subject), true),
+        `    readonly ${member.binding.name}: ${renderArrowFace(type, bound, names, this.#faces)};`,
+      );
+    }
+    lines.push("  }", "}");
+    return lines;
+  }
+
+  /**
    * The structural type a `record` declares, as `.d.ts` lines. It stays on one
    * line — the shape every existing golden expects — unless a field carries
    * documentation, because a property's JSDoc has to precede it on its own
@@ -13618,6 +13728,141 @@ class DeclarationEmitter {
 }
 
 type SourceEntry = ItemEntry | CommentEntry;
+
+/**
+ * Whether one constraint declaration publishes a dictionary interface (FFI
+ * Part 9 §2): exported, and declaring no implied type. A constraint with an
+ * implied type cannot bound a type variable in v1, so nothing can ask for its
+ * evidence and no interface is owed; TypeScript could only spell the implied
+ * type as a second parameter, an ABI no ruling has chosen (#886).
+ */
+function publishesDictionaryInterface(item: Core.ConstraintItem): boolean {
+  return item.exported && item.impliedTypes.length === 0;
+}
+
+/** The constraints whose dictionary interface this module's `.d.ts` declares. */
+function publishedConstraints(module: Core.Module): readonly Core.ConstraintItem[] {
+  return module.items.flatMap((item) =>
+    item.kind === "ConstraintDeclaration" && publishesDictionaryInterface(item) ? [item] : []
+  );
+}
+
+/**
+ * Each published dictionary interface's brand (FFI Part 9 §2.2), by constraint
+ * identity: `<name>DictionaryBrand`, its first letter lowered, as §2.2 spells
+ * `eqDictionaryBrand`. Probed against the module's names and the opaque
+ * brands, with §2.1's underscore suffix where taken — the opaque brands'
+ * discipline, in its own map because a constraint may share a type's name.
+ *
+ * The one compiler-minted spelling in a `.d.ts` that starts lowercase. It ends
+ * in `DictionaryBrand`, which no other minted spelling does (a specialization
+ * ends in a fundamental type's name, the guard face is `isHexError`), and the
+ * user's names are in the probe.
+ */
+function dictionaryBrandNames(
+  module: Core.Module,
+  opaque: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  const taken = new Set([
+    ...module.symbols.map(({ name }) => name),
+    ...declarationTopLevelNames(module, []),
+    ...opaque.values(),
+  ]);
+  return new Map(publishedConstraints(module).map((item) => {
+    const base = `${item.name.charAt(0).toLowerCase()}${item.name.slice(1)}DictionaryBrand`;
+    let candidate = base;
+    let suffix = 1;
+    while (taken.has(candidate)) candidate = `${base}_${suffix++}`;
+    taken.add(candidate);
+    return [item.identity, candidate] as const;
+  }));
+}
+
+/**
+ * The type variable a constraint's members share as their subject: the one
+ * their own constraint on it names, read off the member's scheme so the face
+ * binds exactly the variable its type mentions, with the declaration's
+ * recorded subject where a member's scheme carries none.
+ */
+function memberSubject(item: Core.ConstraintItem): Typed.TypeVariableId {
+  for (const member of item.members) {
+    const own = member.binding.scheme.constraints.find(
+      ({ identity, type }) => identity === item.identity && type.kind === "Variable",
+    );
+    if (own !== undefined && own.type.kind === "Variable") return own.type.id;
+  }
+  return item.subject;
+}
+
+/**
+ * The generated documentation a member's interface property carries: its
+ * Hexagon face where that face carries a colour (Effects §10), as
+ * `hexagonFaceDoc` writes an exported value's.
+ *
+ * Printed without the constraint's own bound. The member's scheme carries it
+ * — `<a: Loud>` — but on a property of `Loud.Dictionary<a>` it would say what
+ * the interface already is, and read as a second, generic `a`. The variables
+ * are lettered as the TypeScript face letters them: the subject first, then
+ * the member's own variables in the order the face reaches them.
+ */
+function memberFaceDoc(
+  member: Core.ConstraintMemberDeclaration,
+  subject: Typed.TypeVariableId,
+): readonly string[] {
+  const scheme = member.binding.scheme;
+  const own = [...Typed.collectTypeVariables(scheme.type)].filter((variable) => variable !== subject);
+  return hexagonFaceDoc({
+    ...scheme,
+    variables: [
+      subject,
+      ...own,
+      ...scheme.variables.filter((variable) => variable !== subject && !own.includes(variable)),
+    ],
+    constraints: [],
+  });
+}
+
+/**
+ * A function face as one TypeScript arrow type: `<b>(x: a, y: b) => b`.
+ *
+ * `bound` names the variables an enclosing declaration binds — a dictionary
+ * interface's subject — and every other type variable the face mentions is the
+ * arrow's own generic, lettered after them in the order the face reaches it.
+ * A constraint member's own type variable is not quantified by its scheme (it
+ * is a rigid variable of the header), so it is collected from the type rather
+ * than read off `scheme.variables`; collecting it is what keeps an unbound
+ * name out of the file (#132).
+ *
+ * The writer is "source parameters, then evidence": FFI Part 9 §6.2's
+ * trailing dictionaries follow the source parameters, and a constrained
+ * generic edition's face (Part 8, #1442), or a member whose own variable is
+ * constrained, appends them here. No face passes any yet.
+ */
+function renderArrowFace(
+  type: Typed.Type,
+  bound: ReadonlyMap<Typed.TypeVariableId, string>,
+  parameterNames: readonly string[],
+  faces: DeclarationFaces,
+): string {
+  if (type.kind !== "Function") return renderType(type, bound, faces, false);
+  const variables = new Map(bound);
+  const used = new Set(bound.values());
+  const generics: string[] = [];
+  let index = 0;
+  for (const variable of Typed.collectTypeVariables(type)) {
+    if (variables.has(variable)) continue;
+    let name = typeVariableName(index);
+    while (used.has(name)) name = typeVariableName(++index);
+    used.add(name);
+    variables.set(variable, name);
+    generics.push(name);
+  }
+  const parameters = type.parameters.map((parameter, at) =>
+    `${parameterNames[at]}: ${renderType(parameter, variables, faces, false)}`
+  );
+  const quantifier = generics.length === 0 ? "" : `<${generics.join(", ")}>`;
+  return `${quantifier}(${parameters.join(", ")}) => ${renderType(type.result, variables, faces, true)}`;
+}
 
 function opaqueBrandNames(module: Core.Module): ReadonlyMap<string, string> {
   const typeNames = module.items.flatMap((item) =>
