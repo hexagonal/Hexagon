@@ -33,13 +33,39 @@ Eq.Dictionary<a>
 Show.Dictionary<a>
 ```
 
-These are **not** one universal dictionary type; each describes the operation record for one constraint at one value type. The qualifier names the constraint, not its module: a module exporting several constraints declares a namespace for each (`Alpha.Dictionary<a>` and `Beta.Dictionary<a>` from one file), and where a constraint and a type of its module share a name, the `.d.ts` declares both under it, TypeScript merging the namespace with the type and with any constructor of that name. The constraint's own `.d.ts` spells the namespace bare. Every other `.d.ts` binds it by a type-only **named** import from the constraint's home, never by a namespace import of that module, whatever qualifier the source wrote: a base written `Lib.Describe` is imported as `Describe`. The line is Part 7 §2.4's minted import, rung 5's, probed and placed as that rung's lines are; `Hex/Ord.d.ts` binds its base this way (§7.1):
+These are **not** one universal dictionary type; each describes the operation record for one constraint at one value type. The qualifier names the constraint, not its module: a module exporting several constraints declares a namespace for each (`Alpha.Dictionary<a>` and `Beta.Dictionary<a>` from one file), and where a constraint and a type of its module share a name, the `.d.ts` declares both under it, TypeScript merging the namespace with the type and with any constructor of that name. The constraint's own `.d.ts` spells the namespace bare. Every other `.d.ts` binds it by a type-only **named** import from the constraint's home, never by a namespace import of that module, whatever qualifier the source wrote: a base written `Lib.Describe` is imported as `Describe`. The line is Part 7 §2.4's minted import, rung 5's, probed and placed as that rung's lines are, and where the home also exports a type of that name, the one line binds both; `Hex/Ord.d.ts` binds its base this way (§7.1):
 
 ```ts
 import type { Eq } from "./Eq.js";
 ```
 
-A constraint that declares an implied type (Collections Part 2 §5) publishes no interface in v1: such a constraint cannot bound a type variable (Collections Part 2 §7.2), so nothing can ask for its evidence. An unexported constraint publishes nothing. `Dictionary` has no runtime constructor or value, and its namespace holds types only, so it emits no JavaScript; handles and factories are the runtime surface (§3–§4).
+Inside a constraint's namespace, `Dictionary` is the interface itself, so a type the file spells `Dictionary` — declared in the module or imported into the file — would be captured there. A member's face reaches such a type through a file-level alias, minted under Part 7 §2.4's probe and written once, ahead of the brand of the first interface that needs it, with as many type parameters as the type takes. Outside the namespace the type keeps its own name, and the Hexagon line keeps the Hexagon face:
+
+```hexagon
+export union Dictionary(k) = Entry(k)
+export constraint Lookup<a> =
+    find(x: a, d: Dictionary(a)) -> Dictionary(Int)
+    act(x: a, f: () ->! Unit) ->! Dictionary(a)
+```
+
+```ts
+export type Dictionary<a> = { tag: "Entry"; item1: a };
+export declare const Entry: <a>(item1: a) => Dictionary<a>;
+type Dictionary_1<a> = Dictionary<a>;
+declare const lookupDictionaryBrand: unique symbol;
+export declare namespace Lookup {
+  interface Dictionary<a> {
+    readonly [lookupDictionaryBrand]: a;
+    readonly find: (x: a, d: Dictionary_1<a>) => Dictionary_1<number>;
+    /** Hexagon: `(a, () ->! Unit) ->! Dictionary(a)` */
+    readonly act: (x: a, f: () => void) => Dictionary_1<a>;
+  }
+}
+```
+
+A type with no parameters takes `type Dictionary_1 = Dictionary;`. A qualified spelling (`Words.Dictionary`) and a base constraint named `Dictionary` (its slot typed `Dictionary.Dictionary<a>`) read their head as a namespace, which the interface is not, and need no alias; a file with no type spelled `Dictionary` writes none.
+
+An exported constraint publishes its interface when it declares no implied type and every base constraint publishes one, the condition followed through bases of bases and across modules; any other constraint publishes nothing. A constraint that declares an implied type (Collections Part 2 §5) cannot bound a type variable in v1 (Collections Part 2 §7.2), so nothing can ask for its evidence; a base that publishes no interface — unexported, declaring an implied type, or itself over such a base — would leave the extending constraint's slot for it (§7.1) with no type to name. `Dictionary` has no runtime constructor or value, and its namespace holds types only, so it emits no JavaScript; handles and factories are the runtime surface (§3–§4).
 
 ### 2.2 Declaration shape: completed member set, nominal brand
 
@@ -85,9 +111,9 @@ export declare namespace Signed {
 }
 ```
 
-The interface's rows come in one order: the brand; then one slot for each base constraint, in the extending declaration's written base-list order (§7.1); then every member in declaration order, defaulted members included. A member is a read-only property holding one TypeScript arrow, its parameters named as the member's header names them: `readonly name: (parameters) => result`. The interface's own type parameter is always `a`, whatever the declaration calls its subject.
+The interface's rows come in one order: the brand; then one slot for each base constraint, in the extending declaration's written base-list order (§7.1); then every member in declaration order, defaulted members included. A member is a read-only property holding one TypeScript arrow, `readonly name: (parameters) => result`, its parameters named as the member's header names them; a name JavaScript reserves takes Part 7 §1.2 rule 4's `__<name>` spelling (a parameter `class` is `__class`). The interface's own type parameter is always `a`, whatever the declaration calls its subject.
 
-- **The brand is Part 7 §5's non-exported `unique symbol` mechanism**, with one deliberate difference: the brand slot carries the type parameter (`readonly [brand]: a`), making `Eq.Dictionary<Rat>` and `Eq.Dictionary<number>` nominally distinct *and* inference-bearing — TypeScript can identify the value type from the evidence argument (diagnostic quality, §12). It is declared ahead of the namespace and spelled from the constraint's name, first letter lowered, then `DictionaryBrand` (`eqDictionaryBrand`); where a name the module binds, or another brand, holds that spelling, the brand moves aside to Part 7 §2.1's underscore suffix (`taggerDictionaryBrand_1`), as Part 7 §5's brands do.
+- **The brand is Part 7 §5's non-exported `unique symbol` mechanism**, with one deliberate difference: the brand slot carries the type parameter (`readonly [brand]: a`), making `Eq.Dictionary<Rat>` and `Eq.Dictionary<number>` nominally distinct *and* inference-bearing — TypeScript can identify the value type from the evidence argument (diagnostic quality, §12). It is declared ahead of the namespace and spelled from the constraint's name, first letter lowered, then `DictionaryBrand` (`eqDictionaryBrand`); where that spelling is already in use, the brand moves aside to Part 7 §2.1's underscore suffix (`taggerDictionaryBrand_1`), as Part 7 §5's brands do. What counts as in use may reach past the names the file declares — a member parameter of that name moves the brand too; the brand is never exported, so where it lands changes nothing a consumer writes.
 - **Branding is nominal TypeScript evidence, not runtime validation** (§10). Base constraint slots appear as nested dictionary fields (§7.1); members use the boundary faces of their Hexagon signatures with lowercase binders (Part 7 §2.2). A member whose contract carries a colour (any arrow but `->` — Constraints §2, Effects §13) has one TypeScript arrow like any face, and its Hexagon face rides the documentation line Effects §10 already emits for coloured faces; the prelude's dictionaries carry none, every prelude member being `->` (Effects §13.5) *(#867)*. That line prints the member's face without the constraint's own bound, which the interface already states. An author's doc comment on a member rides the same block, the Hexagon line after it (Doc Comments §7.3), and the constraint's own doc comment rides the namespace line:
 
 ```hexagon
@@ -402,7 +428,7 @@ Public dictionaries from separately compiled Hexagon packages interoperate **onl
 
 ### 13.3 Runtime constraint-module layout (deferred, not blocking)
 
-`@hexagon/runtime/signed`-style subpath specifiers, where an example uses one, are representative; the normative content is the qualified access pattern (`Signed.Dictionary`, `Signed.int`) and the dictionary type's namespace, declared in its constraint's home module (§2.1). Exact specifier layout belongs to runtime packaging (with the Packages spec's second distribution stage, Packages §5.2). Flagged so promotion doesn't accidentally freeze a path spelling.
+`@hexagon/runtime/signed`-style subpath specifiers, where an example uses one, are representative; the normative content is the dictionary type's qualified spelling, `Signed.Dictionary<a>`, and its home: the type-only namespace named for the constraint, declared in the constraint's home module (§2.1). How a handle is spelled is §3's, and nothing here fixes its qualifier. Exact specifier layout belongs to runtime packaging (with the Packages spec's second distribution stage, Packages §5.2). Flagged so promotion doesn't accidentally freeze a path spelling.
 
 ---
 
@@ -411,8 +437,8 @@ Public dictionaries from separately compiled Hexagon packages interoperate **onl
 | Decision | Where |
 |---|---|
 | Evidence objects exist at the boundary only for JS callers of generic editions; three regimes + entry-point form; no runtime dispatch, instance search, or JS-authored instances | §1 |
-| One `Dictionary` type per exported constraint, in a type-only namespace named for the constraint in its home module's `.d.ts` (`Signed.Dictionary<a>`): one namespace for each of a module's constraints, merged with a same-named type; reached elsewhere by a type-only named import of the namespace, never a namespace import; none in v1 for a constraint declaring an implied type; no universal dictionary type; no runtime `Dictionary` value | §2.1 |
-| Dictionary shape = the constraint's **completed member set including inherited defaults**; rows in order: brand, base slots, members; subject printed `a`; nominal brand via non-exported `unique symbol` whose slot carries `a` (inference-bearing); a coloured member's Hexagon face on its documentation line, without the constraint's bound; a member's own type variable is its arrow's own generic | §2.2 |
+| One `Dictionary` type per exported constraint, in a type-only namespace named for the constraint in its home module's `.d.ts` (`Signed.Dictionary<a>`): one namespace for each of a module's constraints, merged with a same-named type; reached elsewhere by a type-only named import of the namespace, never a namespace import, one line for a home's type and namespace spelled alike; a type the file spells `Dictionary` reached inside the namespace through a file-level alias; published only by an exported constraint declaring no implied type whose bases all publish one, transitively; no universal dictionary type; no runtime `Dictionary` value | §2.1 |
+| Dictionary shape = the constraint's **completed member set including inherited defaults**; rows in order: brand, base slots, members; subject printed `a`; parameters named as the header names them; nominal brand via non-exported `unique symbol` whose slot carries `a` (inference-bearing); a coloured member's Hexagon face on its documentation line, without the constraint's bound; a member's own type variable is its arrow's own generic | §2.2 |
 | **Home rule:** handle/factory exported from the instance declaration's home module, named after the other party lowercased — yielding constraint-owned `Signed.int` and type-owned `Rat.signed` as two branches (confirmed at review) | §3.1, §13.1 |
 | Public handles force dictionary materialization: module-level constants, stable ESM identity, frozen where practical | §3.4 |
 | Parameterized evidence is a real companion factory (`Vector.show(Show.string)`); argument order = instance-head parameter order (ABI); memoization licensed by coherence, identity of results unpromised | §4 |

@@ -206,7 +206,7 @@ TypeScript's own compiler behaves exactly this way (comments persist into `.js`,
 - **Record fields**: the property in the emitted structural object type — JSDoc on object-type properties is where TS tooling reads field docs.
 - **Union constructors**: the materialized constructor when export materializes one (FFI Part 7 §12.2). The arm of the emitted union *type* has no reliable JSDoc seat in TS tooling; constructor docs ride the constructors.
 - **`type` aliases, `record`/`union` type declarations, exceptions**: the emitted type declaration in `.d.ts`.
-- **Constraints and their members**: the namespace holding the dictionary type, and that type's properties (FFI Part 9 §2), when exported. A constraint that declares a `type` member publishes no dictionary type in v1 (FFI Part 9 §2.1), so its documentation and its members' do not cross; tooling-only (§8).
+- **Constraints and their members**: the namespace holding the dictionary type, and that type's properties (FFI Part 9 §2), where the constraint publishes one (FFI Part 9 §2.1 — not, in v1, one that declares a `type` member, nor one over a base that publishes none). Where none is published, the constraint's documentation and its members' do not cross; tooling-only (§8).
 - **No seat**: `honor` blocks and their member implementations (instances are anonymous at the boundary); block-local binders (function bodies; interior comment emission is quality-of-implementation, Comments §6). Their docs are tooling-only (§8).
 
 ### 7.2 The JSDoc block
