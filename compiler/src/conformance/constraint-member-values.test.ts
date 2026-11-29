@@ -155,6 +155,75 @@ describe("#1648 a member alias generalizes", () => {
     expect(await runProject(files)).toMatchObject({ out: 2 });
   });
 
+  test("inherited defaults reached by two module aliases bind each default helper once", async () => {
+    const lib = "module Lib\n" +
+      "export constraint C<a> =\n" +
+      "    m(x: a) -> Int\n" +
+      "    d(x: a) -> Int = m(x) + 100\n" +
+      "export constraint D<a> =\n" +
+      "    k(x: a) -> Int\n" +
+      "    e(x: a) -> Int = k(x) + 1000\n";
+    const main = "module Main\n" +
+      "import Lib\n" +
+      "import Lib as L\n" +
+      "record P = {n: Int}\n" +
+      "honor Lib.C<P> =\n" +
+      "    m(p) = p.n\n" +
+      "honor L.D<P> =\n" +
+      "    k(p) = p.n\n";
+    const helpers = [["/main.hex", main +
+      "let f = Lib.d\n" +
+      "let g = L.e\n" +
+      "export let out: Int = f(P({n = 1})) + g(P({n = 2}))\n"], ["/lib.hex", lib]] as const;
+    const text = emittedFrom(helpers);
+    expect(text.match(/__default_d\b(?! as)/gu)?.length).toBeGreaterThan(0);
+    expect(text.match(/import \{[^}]*\b__default_d\b/gu)).toHaveLength(1);
+    expect(text.match(/import \{[^}]*\b__default_e\b/gu)).toHaveLength(1);
+    expect(await runProject(helpers)).toMatchObject({ out: 1103 });
+    // Four aliases over one module's forwarders and helper, two routes each.
+    const four = [["/main.hex", main +
+      "let a = Lib.d\n" +
+      "let b = L.d\n" +
+      "let c = Lib.m\n" +
+      "let q = L.m\n" +
+      "export let out: Int = a(P({n = 1})) + b(P({n = 2})) + c(P({n = 3})) + q(P({n = 4}))\n"],
+    ["/lib.hex", lib]] as const;
+    const mixed = emittedFrom(four);
+    for (const name of ["__m", "__d", "__default_d"]) {
+      expect(mixed.match(new RegExp(`import \\{[^}]*\\b${name}\\b[^}]*\\}`, "gu"))).toHaveLength(1);
+    }
+    expect(mixed).toContain("const a = __d;\nconst b = __d;\nconst c = __m;\nconst q = __m;");
+    expect(await runProject(four)).toMatchObject({ out: 210 });
+  });
+
+  test("an exported generic alias of a member is the function-alias twin", async () => {
+    const lib = "module Lib\n" +
+      "export constraint C<a> =\n" +
+      "    m(x: a) -> Int\n" +
+      "honor C<Int> =\n" +
+      "    m(x) = x\n" +
+      "honor C<String> =\n" +
+      "    m(x) = 7\n" +
+      "let dbl<t: C>(x: t): Int = m(x)\n" +
+      "export let k<t: C>: (t) -> Int = m\n" +
+      "export let k2<t: C>: (t) -> Int = dbl\n";
+    const project = compileFiles([["/lib.hex", lib]]);
+    expect(project.diagnostics.map(({ message }) => message)).toEqual([]);
+    const module = project.modules.find(({ source }) => source.path === "/lib.hex")!;
+    const js = module.javascript.text;
+    expect(js).toContain("const k = m;\nconst k2 = dbl;");
+    expect(js).toContain("export { k as __k };\nexport { k2 as __k2 };");
+    // The same `.d.ts` face for both: neither is declared there.
+    const dts = module.declarations.text;
+    expect(dts).not.toMatch(/\bk2?\b\s*:/u);
+    expect(dts).not.toMatch(/const k2?\b/u);
+    expect(await runProject([
+      ["/main.hex", "module Main\nimport Lib\nlet one: Int = 1\n" +
+        "export let out: Int = Lib.k(one) + Lib.k(\"s\") + Lib.k2(one) + Lib.k2(\"s\")\n"],
+      ["/lib.hex", lib],
+    ])).toMatchObject({ out: 16 });
+  });
+
   test("inside a bounded function, at its own variable and at a known type", async () => {
     const source = "module Main\n" + C +
       "let both<t: C>(x: t): Int =\n" +
