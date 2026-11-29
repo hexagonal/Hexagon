@@ -1075,7 +1075,7 @@ The lower-right cell is what the ordering buys: a `->!` member honored at an in-
 ### 13.4 Member colours: a colour per callback parameter
 
 A member header is a **signature** under §2.2.1.
-- Every callback parameter it writes has a colour of its own on each colour its arrow marks, quantified **at the member** and instantiated fresh at every call. It is not fixed per instance. This is the one member-level quantifier the language admits: Constraints §2's ban on member type parameters stands (Constraints §9.6), and these colours are not a door to them.
+- Every callback parameter it writes has a colour of its own on each colour its arrow marks, quantified **at the member** and instantiated fresh at every call. It is not fixed per instance. Beside the header's own type variables and its named record tails (Constraints §2), it is one more quantifier at the member, and no door to a constraint on a member's own type variable, which has no spelling in v1 (Constraints §9.6).
 - An outer-only following arrow, as in `read(source: a) >-> String`, is §4.4's refusal: nothing is handed.
 - The arrows inside a callback's own parameters, and under constructors, mean what they say (§2.4).
 

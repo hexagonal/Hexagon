@@ -3370,6 +3370,24 @@ class Parser {
         this.#skipSeparators();
         continue;
       }
+      // A member writes its own type variables in its header, with no binder
+      // list (Constraints §2, #1648): the list is read and dropped, so one
+      // report stands for it and the header parses as if it were not there.
+      if (this.#at("Less")) {
+        const opening = this.#current();
+        const binders = this.#parseTypeParameters();
+        const listSpan = spanFrom(opening.span, this.#previous().span);
+        const constrained = binders.some(({ constraints }) => constraints.length > 0);
+        this.#diagnostics.add({
+          severity: "error",
+          message: "a constraint member writes its type variables in its header, without a `<...>` list" +
+            (constrained ? "; a member's own type variable cannot take a constraint in v1" : ""),
+          primary: listSpan,
+          ...(constrained
+            ? {}
+            : { fixes: [{ message: "remove the list", edits: [{ span: listSpan, replacement: "" }] }] }),
+        });
+      }
       const memberParameters = this.#parseParameters();
       const parameters = memberParameters.parameters;
       this.#rejectDestructurings(memberParameters.destructurings, "constraint members");

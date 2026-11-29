@@ -7334,8 +7334,8 @@ class JavaScriptEmitter {
     if (expression.callee.kind !== "Name") return undefined;
     const symbol = this.#symbols.get(expression.callee.symbol);
     if (symbol === undefined || symbol.kind !== "constraint-member") return undefined;
-    // A member's scheme carries exactly one constraint — v1 members introduce
-    // no type variables of their own (§2) — so a call site with any other
+    // A member's scheme carries exactly one constraint — a v1 member's own
+    // type variables take none (§2, #1648) — so a call site with any other
     // arity is not one this clause describes.
     if (expression.evidence.length !== 1) return undefined;
     const { constraint, value: evidence } = expression.evidence[0]!;
@@ -13963,10 +13963,11 @@ function memberFaceDoc(
  * `bound` names the variables an enclosing declaration binds — a dictionary
  * interface's subject — and every other type variable the face mentions is the
  * arrow's own generic, lettered after them in the order the face reaches it.
- * A constraint member's own type variable is not quantified by its scheme (it
- * is a rigid variable of the header), so it is collected from the type rather
- * than read off `scheme.variables`; collecting it is what keeps an unbound
- * name out of the file (#132).
+ * A constraint member's own type variable is quantified by its scheme
+ * (#1648), and is collected from the type rather than read off
+ * `scheme.variables`, which also holds the member's colours and tails: what
+ * the face reaches is what it binds, which keeps an unbound name out of the
+ * file (#132).
  *
  * The writer is "source parameters, then evidence": FFI Part 9 §6.2's
  * trailing dictionaries follow the source parameters, and a constrained

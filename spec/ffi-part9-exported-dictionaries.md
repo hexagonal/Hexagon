@@ -143,7 +143,7 @@ export declare namespace Speak {
 }
 ```
 
-- **A member's own type variable is its arrow's own generic.** Where a member's header writes a type variable other than the subject, the interface binds only the subject, so the member's arrow binds the rest, lettered after the subject in the order the face first reaches them, whatever the header called them: `one(x: a, y: b) -> b` prints `readonly one: <b>(x: a, y: b) => b;`, and in a constraint whose subject is written `x`, `n(v: x, y: b, z: a) -> (a, b)` prints `readonly n: <b, c>(v: a, y: b, z: c) => [c, b];`. This fixes only the interface's spelling of such a member; whether a member header may write one is Constraints §2's and §9 item 6's question, and nothing here answers it.
+- **A member's own type variable is its arrow's own generic.** Where a member's header writes a type variable other than the subject, the interface binds only the subject, so the member's arrow binds the rest, lettered after the subject in the order the face first reaches them, whatever the header called them: `one(x: a, y: b) -> b` prints `readonly one: <b>(x: a, y: b) => b;`, and in a constraint whose subject is written `x`, `n(v: x, y: b, z: a) -> (a, b)` prints `readonly n: <b, c>(v: a, y: b, z: c) => [c, b];`. Constraints §2 states what such a variable is: the member's own, chosen afresh at each use and unconstrained, so the arrow's generic takes no dictionary parameter; a constraint on one has no spelling in v1 (Constraints §9 item 6).
 
 ---
 

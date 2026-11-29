@@ -7448,6 +7448,34 @@ class Checker {
   /** A constraint's implied-type variables, by id, to the constraint's name. */
   readonly #impliedTypeVariables = new Map<number, string>();
   /**
+   * A constraint member's **own** type variables, by id, to the member
+   * (#1648): a name the header writes that is neither the subject nor an
+   * implied type. Declared at the header with no constraints, so a body that
+   * demands one of it, or fixes it, is refused in this family's wording; the
+   * declaration's copy and every honor seat's are both here.
+   */
+  readonly #memberOwnVariables = new Map<number, { readonly constraint: string; readonly member: string }>();
+  /**
+   * Set exactly while a constraint member's header is elaborated (the
+   * declaration, an honor seat): a type variable `#annotationType` meets for
+   * the first time is that member's own.
+   */
+  #memberOwnMint: { readonly constraint: string; readonly member: string } | undefined;
+  /**
+   * Each member's name scope at its declaration (#1648): the subject and the
+   * member's own variables, so a later reading of the header (publication)
+   * names the scheme's own variables rather than minting new ones.
+   */
+  readonly #memberTypeParameters = new Map<Resolved.SymbolId, ReadonlyMap<string, Mono>>();
+  /**
+   * The member headers refused for writing a bare `...` (#1648), and, while
+   * one of them is elaborated, the switch that reads each of its bare rows as
+   * the error type: the refusal is the one report, and no body or use of the
+   * member adds a second.
+   */
+  readonly #bareTailHeaders = new Set<Resolved.SymbolId>();
+  #bareTailsInError = false;
+  /**
    * A constraint subject's own implied types, by the subject variable's id
    * (#1123): the given a default body is checked under, which settles every
    * demand of the same constraint on the subject (`#acceptRequirement`).
@@ -8026,14 +8054,45 @@ class Checker {
         // subject is (#520): rigid where a default body is checked against it,
         // fresh at every use.
         const memberTails = this.#declaredTails();
-        const { parameters, result, effect: writtenContract, fail: writtenContractFail } = this.#elaborateHeader(
-          member.parameters.map((parameter) => ({ annotation: parameter.annotation, name: parameter.name })),
-          member.returnAnnotation,
-          member.effect,
-          member.arrowSpan,
-          memberFace,
-          (annotation) => this.#annotationType(annotation, 0, memberTails, typeParameters, impliedTypes),
-        );
+        // A bare `...` in a member header has no body to solve it (#1648): one
+        // report at the header's first, unless item 7's refusal of an exported
+        // constraint's open rows speaks for it (`#checkBoundaryCarriers`).
+        const bareTails = !item.exported && this.#refuseBareMemberTails(member);
+        if (bareTails) this.#bareTailHeaders.add(member.binding.symbol);
+        // The member's own name scope (#1648): the subject, and every other
+        // type variable the header writes, declared for this member alone.
+        const memberTypeParameters = new Map<string, Mono>(typeParameters);
+        const mint = this.#memberOwnMint;
+        const inError = this.#bareTailsInError;
+        this.#memberOwnMint = { constraint: item.name, member: member.binding.name };
+        this.#bareTailsInError = bareTails;
+        let elaborated: {
+          readonly parameters: Mono[];
+          readonly result: Mono;
+          readonly effect: Mono | undefined;
+          readonly fail: Mono | undefined;
+        };
+        try {
+          elaborated = this.#elaborateHeader(
+            member.parameters.map((parameter) => ({ annotation: parameter.annotation, name: parameter.name })),
+            member.returnAnnotation,
+            member.effect,
+            member.arrowSpan,
+            memberFace,
+            (annotation) => this.#annotationType(annotation, 0, memberTails, memberTypeParameters, impliedTypes),
+          );
+        } finally {
+          this.#memberOwnMint = mint;
+          this.#bareTailsInError = inError;
+        }
+        const { parameters, result, effect: writtenContract, fail: writtenContractFail } = elaborated;
+        this.#memberTypeParameters.set(member.binding.symbol, memberTypeParameters);
+        // Quantified, as the subject and the tails are: general at every use,
+        // rigid where a default body is checked against them.
+        const ownVariables = [...memberTypeParameters]
+          .filter(([name]) => !typeParameters.has(name))
+          .flatMap(([, variable]) => variable.kind === "Variable" ? [variable] : []);
+        for (const own of ownVariables) this.#quantified.add(own.id);
         for (const tail of memberTails.values()) this.#quantified.add(tail.id);
         const contractEffect = writtenContract ?? PURE;
         member.parameters.forEach((parameter, index) => {
@@ -8046,7 +8105,10 @@ class Checker {
         // member no call can ever use — Haskell's ambiguity check, at the member.
         // An implied type does not stand in for the subject: it is determined by
         // the subject, never the other way round.
-        if (![...parameters, result].some((type) =>
+        // A header refused for its bare `...` read that row as the error type,
+        // so a subject written inside it is out of sight (#1648): not reported
+        // as unmentioned.
+        if (!(bareTails && bareRowsMention(member, item.subject)) && ![...parameters, result].some((type) =>
           this.#collectVariables(type).some(({ id }) => id === subject.id)
         )) {
           this.#diagnostics.add({
@@ -8091,6 +8153,7 @@ class Checker {
             ...contractColours,
             ...contractFailColours,
             ...memberTails.values(),
+            ...ownVariables,
           ],
           type: memberType,
           constraint: item.name,
@@ -11907,6 +11970,7 @@ class Checker {
             level + 1,
             subjectTypes,
             impliedTypes,
+            declaration.name,
           );
           const slots: Variable[] = [];
           const expectedFunction = this.#recolour(contract.type, level + 1, slots) as FunctionMono;
@@ -31822,14 +31886,22 @@ class Checker {
     level: number,
     subjectTypes: ReadonlyMap<string, Mono>,
     impliedTypes: ReadonlyMap<string, Mono>,
+    constraintName: string,
   ): SeatContract {
     const previousSuppression = this.#suppressLinkedArrowReports;
     this.#suppressLinkedArrowReports = true;
+    const previousMint = this.#memberOwnMint;
+    const previousInError = this.#bareTailsInError;
     try {
       const face = this.#openFace(level, member.span, member.binding.name, false, false);
       // The header's tails, one per name and declared, as at the declaration
       // (#520): an honor's body may not close, grow or join them.
       const tails = this.#declaredTails();
+      // The member's own type variables, declared afresh at this seat with no
+      // constraints, rigid in its body (#1648): the body is general in them,
+      // as every use is. `subjectTypes` is this seat's own map.
+      this.#memberOwnMint = { constraint: constraintName, member: member.binding.name };
+      this.#bareTailsInError = this.#bareTailHeaders.has(member.binding.symbol);
       const { parameters, result, effect, fail } = this.#elaborateHeader(
         member.parameters.map((parameter) => ({ annotation: parameter.annotation, name: parameter.name })),
         member.returnAnnotation,
@@ -31859,6 +31931,8 @@ class Checker {
       };
     } finally {
       this.#suppressLinkedArrowReports = previousSuppression;
+      this.#memberOwnMint = previousMint;
+      this.#bareTailsInError = previousInError;
     }
   }
 
@@ -35929,12 +36003,51 @@ class Checker {
         : type.kind === "Variable" && this.#impliedTypeVariables.has(type.id)
         ? { own: type, other: variable }
         : undefined;
+      // A constraint member's own type variable, met in a default or honor
+      // body (#1648): each use of the member chooses it, so the body must work
+      // for every choice, and no annotation of this seat's could say otherwise.
+      const ownSide = impliedSide !== undefined
+        ? undefined
+        : this.#memberOwnVariables.has(variable.id)
+        ? { own: variable, other: type }
+        : type.kind === "Variable" && this.#memberOwnVariables.has(type.id)
+        ? { own: type, other: variable }
+        : undefined;
       if (impliedSide !== undefined) {
         this.#diagnostics.add({
           severity: "error",
           message: `\`${impliedSide.own.rigidName}\` is \`${this.#impliedTypeVariables.get(impliedSide.own.id)}\`'s ` +
             `implied type, which each \`honor\` binds, so a default body cannot make it ` +
             `\`${this.#display(impliedSide.other)}\`; write this member's body in each \`honor\` instead`,
+          primary: span,
+        });
+      } else if (ownSide !== undefined) {
+        const { member } = this.#memberOwnVariables.get(ownSide.own.id)!;
+        const name = ownSide.own.rigidName!;
+        const other = ownSide.other.kind === "Variable" && ownSide.other.rigidName !== undefined
+          ? ownSide.other
+          : undefined;
+        // Another declared variable is a different variable, whatever its
+        // spelling: named by whose it is, so two `t`s never read as one.
+        const otherOwn = other === undefined ? undefined : this.#memberOwnVariables.get(other.id);
+        const whose = other === undefined
+          ? undefined
+          : otherOwn !== undefined
+          ? `\`${other.rigidName}\` of \`${otherOwn.member}\`'s header`
+          : this.#honorBinderVariables.has(other.id)
+          ? `the honor's \`${other.rigidName}\``
+          : this.#constraintSubjectVariables.has(other.id)
+          ? `the subject \`${other.rigidName}\``
+          : `the annotation's \`${other.rigidName}\``;
+        this.#diagnostics.add({
+          severity: "error",
+          message: whose === undefined
+            ? `\`${name}\` is a type variable of \`${member}\`'s header, but the body ` +
+              `requires \`${this.#display(ownSide.other)}\`; each use of \`${member}\` chooses its own ` +
+              `\`${name}\`, so the body must work for every \`${name}\``
+            : `\`${name}\` of \`${member}\`'s header and ${whose} are different type variables, but the ` +
+              `body requires them to be the same; each use of \`${member}\` chooses the header's \`${name}\`, ` +
+              `so the body must work for every one`,
           primary: span,
         });
       } else if (type.kind === "Variable" && type.rigidName !== undefined) {
@@ -37613,6 +37726,20 @@ class Checker {
         message: `\`${variable.rigidName}\` is \`${impliedOwner}\`'s implied type, so a default body knows ` +
           `nothing of it but its name, and this one requires ${requiredMention}; ` +
           `write this member's body in each \`honor\` instead`,
+        primary: requirement.span,
+      });
+      return;
+    }
+    // A member's own type variable is declared by its header with no
+    // constraints, and v1 has no spelling for one (#1648): a body that demands
+    // one of it is refused, at the demand, before evidence is ever sought.
+    const ownOf = this.#memberOwnVariables.get(variable.id);
+    if (ownOf !== undefined) {
+      this.#reportRequirement(variable, {
+        severity: "error",
+        message: `\`${variable.rigidName}\` is a type variable of \`${ownOf.member}\`'s header, which gives it ` +
+          `no constraints, so a body knows nothing of it but its name, and this one requires ${requiredMention}; ` +
+          `a member's own type variable cannot take a constraint in v1`,
         primary: requirement.span,
       });
       return;
@@ -42915,13 +43042,17 @@ class Checker {
         // signature already wrote is found above and returns that variable
         // untouched — it is the binder's, and Functions §8's arms already reach
         // it through the binding's own annotation.
+        // A constraint member's own variable is declared by its header with
+        // no constraints (#1648): v1 has no spelling for one.
+        const ownOf = this.#memberOwnMint;
         const variable = this.#fresh(
           level,
           false,
           annotation.name,
-          undefined,
+          ownOf === undefined ? undefined : [],
           this.#ascribedTypeSpan,
         );
+        if (ownOf !== undefined) this.#memberOwnVariables.set(variable.id, ownOf);
         typeParameters.set(annotation.name, variable);
         if (this.#bindingChain.length > 0) {
           this.#functionDeclared.set(variable, this.#bindingChain.at(-1)?.symbol);
@@ -42995,6 +43126,8 @@ class Checker {
       };
     }
     if (annotation.kind === "Record") {
+      // A refused header's bare row (#1648): its report is made.
+      if (this.#bareTailsInError && annotation.open && annotation.tail === undefined) return WRITTEN_ERROR;
       return {
         kind: "Record",
         fields: new Map(annotation.fields.map((field) => [
@@ -45479,7 +45612,8 @@ class Checker {
           const signature = this.#prune(this.#scheme(member.binding.symbol).type);
           if (signature.kind !== "Function") continue;
           const reportedTails = new Set<Variable>();
-          const refuse = (type: Mono, span: Source.Span): void => {
+          let reportedBare = false;
+          const refuse =(type: Mono, span: Source.Span): void => {
             const found = this.#findCapturedCollection(type);
             // Only where the seat's report is item 7's: a row already in error
             // draws none, and the seat speaks of what else it found.
@@ -45487,9 +45621,15 @@ class Checker {
               ? undefined
               : this.#normalizeRecord(found.open).tail;
             if (tail !== undefined && reportedTails.has(tail)) return;
+            // A header's bare `...` is one mistake however often it is written
+            // (#1648): this report stands for the bare-tail refusal an
+            // unexported header takes, so it is made once per header.
+            const bare = tail !== undefined && tail.tail !== true;
+            if (bare && reportedBare) return;
             const message = this.#capturedRefusalMessage(type, found, undefined, "declaration");
             if (message === undefined) return;
             if (tail !== undefined) reportedTails.add(tail);
+            if (bare) reportedBare = true;
             this.#diagnostics.add({ severity: "error", message, primary: span });
           };
           if (signature.parameters.length === member.parameters.length) {
@@ -45794,6 +45934,401 @@ class Checker {
       });
     }
     return [...holes.values()];
+  }
+
+  /**
+   * A constraint member header's bare `...` (#1648). A header is a signature
+   * with no body beneath it, and a bare tail is an inference variable only a
+   * body solves: at the declaration it would be one variable shared by every
+   * use, and each honor seat re-reads the header with a fresh one, so an honor
+   * body could read or drop fields no caller knows about.
+   *
+   * One report per header, at its first `...` in source order, wherever it
+   * sits — nested, or carried by a `type` alias — whose advice reaches a
+   * program an honor can meet. Each bare row is classified by **which way its
+   * record travels**: a parameter's is *handed* to the body, and each arrow
+   * flips its parameters' side (a record a callback returns is handed, the
+   * argument a body passes a callback is *built*; the result is built, and the
+   * argument of a function the member returns is handed).
+   *
+   *  * **Handed**: name the tail, each its own name (two bare tails are two
+   *    tails). A named tail is declared (#520), general at every use, and a
+   *    body that reads only the fields the row names is unchanged.
+   *  * **Built**, where exactly one handed record with a tail writes the same
+   *    fields at the same written types: that record's tail, so the body can
+   *    pass on what it was handed — the only way a body makes a record of
+   *    every extension, there being no record extension, field removal or
+   *    type-changing update.
+   *  * **Built**, otherwise: the body builds the record, which then has
+   *    exactly the fields it writes, so it closes, nested bare rows with it.
+   *
+   * The advice shows the record where the header's only bare rows are one
+   * kind and one record says it, and the whole rewritten header otherwise. The
+   * edit is offered where every piece is unambiguous: every `...` written in
+   * the header itself (an alias's is the alias's to change), and no row to
+   * close (closing is a choice of fields, never an edit).
+   *
+   * Returns whether the header was refused, so its rows can be read as the
+   * error type and nothing downstream reports the same mistake again.
+   */
+  #refuseBareMemberTails(member: Resolved.ConstraintMember): boolean {
+    interface Row {
+      readonly record: Resolved.RecordTypeAnnotation;
+      /** The `...`'s offset in the source, where it is written there. */
+      readonly dot: number | undefined;
+    }
+    interface Built extends Row {
+      /** The result's own record, under no arrow. */
+      readonly resultRow: boolean;
+      /** A bare row inside it, which closing it closes. */
+      readonly nestedBare: boolean;
+      /**
+       * Under an invariant type argument, or one whose variance is not known:
+       * the record travels both ways, or no one can say which, so the advice
+       * closes it and offers no edit.
+       */
+      readonly unsure: boolean;
+    }
+    const handedBare: Row[] = [];
+    const built: Built[] = [];
+    /**
+     * The handed records with a tail (a written name, or a bare one this
+     * report names) that the body **holds**: in a parameter's type under no
+     * arrow and under no argument read backwards, so the body has the record
+     * without calling anything. Only these can be passed on as a built record.
+     */
+    const heldTailed: { readonly record: Resolved.RecordTypeAnnotation; readonly name: string | Row }[] = [];
+    const taken = new Set<string>();
+    const order: Resolved.RecordTypeAnnotation[] = [];
+    const dotOf = (record: Resolved.RecordTypeAnnotation): number | undefined => {
+      if (record.throughAlias !== undefined) return undefined;
+      const text = this.#sourceSlice(record.span);
+      if (text === undefined) return undefined;
+      const at = text.lastIndexOf("...");
+      if (at < 0 || !/^\s*,?\s*\}[\s)]*$/u.test(text.slice(at + 3))) return undefined;
+      return record.span.start.offset + at;
+    };
+    const containsBare = (annotation: Resolved.TypeAnnotation): boolean =>
+      annotationChildren(annotation).some((child) =>
+        (child.kind === "Record" && child.open && child.tail === undefined) || containsBare(child)
+      );
+    const names = (annotation: Resolved.TypeAnnotation): void => {
+      if (annotation.kind === "Record" && annotation.tail !== undefined) taken.add(annotation.tail);
+      if (annotation.kind === "TypeVariable") taken.add(annotation.name);
+      for (const child of annotationChildren(annotation)) names(child);
+      if (annotation.kind === "ExternType") for (const child of annotation.arguments) names(child);
+    };
+    /** A type argument's declared variance, by the checker's own table. */
+    const argumentVariance = (annotation: Resolved.TypeAnnotation, index: number): Variance => {
+      switch (annotation.kind) {
+        case "Union":
+          return this.#variance.effectiveUnion(annotation.union, index);
+        case "RecordDeclaration":
+          return this.#variance.effectiveRecord(annotation.record, index);
+        case "ExternType":
+          return this.#variance.externClaim(annotation.externType, index);
+        // A JavaScript collection is written through a live reference on the
+        // other side, whatever its type's claim: both ways, so unsure.
+        case "Array":
+        case "JsSet":
+        case "JsMap":
+          return "inv";
+        case "Vector":
+        case "Set":
+        case "Node":
+        case "Nullable":
+        case "Map":
+          return this.#variance.kindClaim(annotation.kind, index);
+        default:
+          return "inv";
+      }
+    };
+    const typeArguments = (annotation: Resolved.TypeAnnotation): readonly Resolved.TypeAnnotation[] | undefined => {
+      switch (annotation.kind) {
+        case "Union":
+        case "RecordDeclaration":
+        case "ExternType":
+          return annotation.arguments;
+        case "Vector":
+        case "Set":
+        case "Array":
+        case "JsSet":
+        case "Node":
+          return [annotation.element];
+        case "Nullable":
+          return [annotation.value];
+        case "Map":
+        case "JsMap":
+          return [annotation.key, annotation.value];
+        default:
+          return undefined;
+      }
+    };
+    // The header's own text. A row an alias's argument writes is the
+    // header's, however the alias carries it (`writtenSpan`): advised at its
+    // own `...`, once however often the alias's body uses the parameter.
+    const headerSpan: Source.Span = { ...member.binding.span, end: member.returnAnnotation.span.end };
+    const ownRecord = (record: Resolved.RecordTypeAnnotation): Resolved.RecordTypeAnnotation => {
+      const written = record.writtenSpan;
+      if (written === undefined || record.throughAlias !== undefined || !spanWithin(written, headerSpan)) {
+        return record;
+      }
+      return { ...record, span: written };
+    };
+    const keyOf = (record: Resolved.RecordTypeAnnotation): string =>
+      `${Number(record.span.fileId)}:${record.span.start.offset}:${record.span.end.offset}`;
+    interface Occurrence {
+      readonly record: Resolved.RecordTypeAnnotation;
+      /** The parameter or result annotation it stands in: a report's place where its own is elsewhere. */
+      readonly top: Source.Span;
+      handed: boolean;
+      built: boolean;
+      resultRow: boolean;
+      held: boolean;
+      unsure: boolean;
+    }
+    const occurrences = new Map<string, Occurrence>();
+    const heldNamed = new Map<string, { readonly record: Resolved.RecordTypeAnnotation; readonly name: string }>();
+    let top: Source.Span = headerSpan;
+    const visit = (
+      annotation: Resolved.TypeAnnotation,
+      handed: boolean,
+      resultRow: boolean,
+      held: boolean,
+      unsure: boolean,
+    ): void => {
+      if (annotation.kind === "Record" && annotation.open) {
+        const record = ownRecord(annotation);
+        if (record.tail === undefined) {
+          const key = keyOf(record);
+          const seen = occurrences.get(key);
+          const isBuilt = !handed || unsure;
+          if (seen === undefined) {
+            occurrences.set(key, { record, top, handed: !isBuilt, built: isBuilt, resultRow, held, unsure });
+          } else {
+            // One row the alias's body uses again: its uses must agree.
+            seen.handed ||= !isBuilt;
+            seen.built ||= isBuilt;
+            seen.resultRow &&= resultRow;
+            seen.held &&= held;
+            seen.unsure ||= unsure;
+          }
+          // A built row is closed or kept whole; what it nests goes with it.
+          if (isBuilt) return;
+        } else if (handed && held && !unsure) {
+          heldNamed.set(keyOf(record), { record, name: record.tail });
+        }
+      }
+      if (annotation.kind === "Function") {
+        for (const parameter of annotation.parameters) visit(parameter, !handed, false, false, unsure);
+        visit(annotation.result, handed, false, false, unsure);
+        return;
+      }
+      const argumentsOf = typeArguments(annotation);
+      if (argumentsOf !== undefined) {
+        argumentsOf.forEach((argument, index) => {
+          const variance = argumentVariance(annotation, index);
+          if (variance === "co" || variance === "unused") visit(argument, handed, resultRow, held, unsure);
+          else if (variance === "contra") visit(argument, !handed, false, false, unsure);
+          else visit(argument, handed, false, false, true);
+        });
+        return;
+      }
+      for (const child of annotationChildren(annotation)) visit(child, handed, resultRow, held, unsure);
+    };
+    const parameters = member.parameters.flatMap(({ annotation }) => annotation === undefined ? [] : [annotation]);
+    for (const annotation of [...parameters, member.returnAnnotation]) names(annotation);
+    for (const annotation of parameters) {
+      top = annotation.span;
+      visit(annotation, true, false, true, false);
+    }
+    top = member.returnAnnotation.span;
+    visit(member.returnAnnotation, false, true, false, false);
+    const tops = new Map<Resolved.RecordTypeAnnotation, Source.Span>();
+    for (const occurrence of occurrences.values()) {
+      const { record } = occurrence;
+      order.push(record);
+      tops.set(record, occurrence.top);
+      // Uses that disagree on the way the record travels are read both ways.
+      const unsure = occurrence.unsure || (occurrence.handed && occurrence.built);
+      if (occurrence.built || unsure) {
+        built.push({
+          record,
+          dot: dotOf(record),
+          resultRow: occurrence.resultRow && !unsure,
+          nestedBare: containsBare(record),
+          unsure,
+        });
+        continue;
+      }
+      const row = { record, dot: dotOf(record) };
+      handedBare.push(row);
+      if (occurrence.held) heldTailed.push({ record, name: row });
+    }
+    heldTailed.push(...heldNamed.values());
+    const first = order.slice().sort((left, right) => left.span.start.offset - right.span.start.offset)[0];
+    if (first === undefined) return false;
+    const nextName = (): string => {
+      for (let round = 0; ; round += 1) {
+        for (const letter of ["q", "r", "s", "t", "u", "v", "w"]) {
+          const name = round === 0 ? letter : `${letter}${round}`;
+          if (!taken.has(name)) {
+            taken.add(name);
+            return name;
+          }
+        }
+      }
+    };
+    // In source order, so the first bare tail is `...q`.
+    const freshNames = new Map<Row, string>();
+    // The header's own rows first, so the first it writes is `...q`.
+    const aliasLast = (row: Row): number => row.record.throughAlias === undefined ? 0 : 1;
+    for (const row of [...handedBare].sort((left, right) =>
+      aliasLast(left) - aliasLast(right) || left.record.span.start.offset - right.record.span.start.offset
+    )) {
+      freshNames.set(row, nextName());
+    }
+    /** A record's fields as written: names and their types' text, or `undefined` where not at hand. */
+    const fields = (record: Resolved.RecordTypeAnnotation): string | undefined => {
+      if (record.throughAlias !== undefined) return undefined;
+      const written: string[] = [];
+      for (const field of record.fields) {
+        const text = this.#sourceSlice(field.annotation.span);
+        if (text === undefined) return undefined;
+        written.push(`${field.name}:${text.replace(/\s+/gu, "")}`);
+      }
+      return written.sort().join(",");
+    };
+    // A built row keeps a handed tail only where exactly one handed record
+    // writes the same fields, and nothing bare nests inside it.
+    const shared = new Map<Built, string>();
+    for (const row of built) {
+      if (row.nestedBare || row.unsure) continue;
+      const own = fields(row.record);
+      if (own === undefined) continue;
+      const matches = heldTailed.filter(({ record }) => fields(record) === own);
+      if (matches.length !== 1) continue;
+      const { name } = matches[0]!;
+      shared.set(row, typeof name === "string" ? name : freshNames.get(name)!);
+    }
+    const closed = built.filter((row) => !shared.has(row));
+    const closedText = (record: Resolved.RecordTypeAnnotation): string | undefined => {
+      const text = record.throughAlias === undefined ? this.#sourceSlice(record.span) : undefined;
+      return text
+        ?.replace(/,?\s*\.\.\.(?![A-Za-z0-9_])\s*,?(?=\s*\})/gu, "")
+        .replace(/,(\s*\})/gu, "$1");
+    };
+    // A row a `type` alias writes is the alias's to change: advised apart.
+    const viaAlias = (row: Row): boolean => row.record.throughAlias !== undefined;
+    const plainFresh = [...freshNames].filter(([row]) => !viaAlias(row));
+    const plainClosed = closed.filter((row) => !viaAlias(row));
+    // The header, or one record of it, with every piece of advice applied.
+    const rewrite = (span: Source.Span): string | undefined => {
+      const text = this.#sourceSlice(span);
+      if (text === undefined) return undefined;
+      const pieces: { readonly start: number; readonly end: number; readonly text: string }[] = [];
+      for (const [row, name] of [...plainFresh, ...shared]) {
+        if (row.dot === undefined) return undefined;
+        pieces.push({ start: row.dot + 3, end: row.dot + 3, text: name });
+      }
+      for (const row of plainClosed) {
+        const text = closedText(row.record);
+        if (text === undefined) return undefined;
+        pieces.push({ start: row.record.span.start.offset, end: row.record.span.end.offset, text });
+      }
+      let written = text;
+      for (const piece of pieces.sort((left, right) => right.start - left.start)) {
+        if (piece.start < span.start.offset || piece.end > span.end.offset) continue;
+        written = written.slice(0, piece.start - span.start.offset) + piece.text +
+          written.slice(piece.end - span.start.offset);
+      }
+      return written;
+    };
+    // A record a function type's parameter list wraps is shown without it.
+    const unwrapped = (text: string): string => {
+      let shown = text;
+      while (shown.startsWith("(") && shown.endsWith(")")) shown = shown.slice(1, -1).trim();
+      return shown;
+    };
+    const HEAD = "`...` in a member header has no body to solve it";
+    const CLOSE = "a record the body builds has exactly the fields it writes, so write them in full";
+    const clauses: string[] = [];
+    if (plainFresh.length > 0) clauses.push(plainFresh.length === 1 ? "name the tail" : "name each tail");
+    if (shared.size > 0) {
+      const where = [...shared.keys()].every(({ resultRow }) => resultRow)
+        ? "where the result keeps the parameter's fields"
+        : "where the body passes the parameter's record on";
+      clauses.push(`${plainFresh.length > 0 ? "and write the same name" : "write the parameter's tail"} ${where}`);
+    }
+    if (plainClosed.length > 0) clauses.push(`${clauses.length > 0 ? "and " : ""}${CLOSE}`);
+    const plainHanded = handedBare.filter((row) => !viaAlias(row));
+    let shown: string | undefined;
+    if (clauses.length > 0) {
+      // One record says it where every bare tail is inside the first's.
+      const firstPlain = order
+        .filter((record) => record.throughAlias === undefined)
+        .sort((left, right) => left.span.start.offset - right.span.start.offset)[0]!;
+      if (built.length === 0 && plainHanded.every(({ record }) => spanWithin(record.span, firstPlain.span))) {
+        shown = rewrite(firstPlain.span);
+      } else if (plainHanded.length === 0 && shared.size === 0 && plainClosed.length === 1 && closed.length === 1) {
+        shown = closedText(plainClosed[0]!.record);
+      } else {
+        shown = rewrite({ ...member.binding.span, end: member.returnAnnotation.span.end });
+      }
+    }
+    // Where the text cannot be rewritten (a comment beside a `...`, say), the
+    // names are still said, so the reader always knows what to write.
+    const spoken = [...new Set([...plainFresh, ...shared].map(([, name]) => name))]
+      .map((name) => `\`...${name}\``)
+      .join(", ");
+    const advice = clauses.length === 0
+      ? undefined
+      : `${clauses.join(", ")}${
+        shown !== undefined ? `: \`${unwrapped(shown)}\`` : spoken === "" ? "" : `, as ${spoken}`
+      }`;
+    const aliasRow = [...handedBare, ...built].find(viaAlias);
+    const alias = aliasRow?.record.throughAlias;
+    const aliasAdvice = aliasRow === undefined
+      ? undefined
+      : built.includes(aliasRow as Built)
+      ? advice === undefined
+        ? `\`${alias}\` writes one; ${CLOSE} in \`${alias}\`'s place`
+        : `\`${alias}\` writes one in a record the body builds, which has exactly the fields it writes, ` +
+          `so write them in full in \`${alias}\`'s place`
+      : `\`${alias}\` writes one; write the record here with its tail named, as \`...${freshNames.get(aliasRow)!}\``;
+    const message = advice === undefined
+      ? `${HEAD}, and ${aliasAdvice!}`
+      : `${HEAD}; ${advice}${aliasAdvice === undefined ? "" : `; and ${aliasAdvice}`}`;
+    const source = this.#sourceText;
+    const offerable = source !== undefined && alias === undefined && closed.length === 0 &&
+      [...freshNames.keys(), ...shared.keys()].every(({ dot }) => dot !== undefined);
+    const fixEdits = offerable
+      ? (() => {
+          const file = new Source.File(Source.fileId(this.#fileId), this.#modulePath ?? "", source);
+          return [...freshNames, ...shared].map(([row, name]) => ({
+            span: file.span(row.dot!, row.dot! + 3),
+            replacement: `...${name}`,
+          }));
+        })()
+      : undefined;
+    this.#diagnostics.add({
+      severity: "error",
+      message,
+      // Never outside the header: a row an alias writes is reported where
+      // the header names the alias.
+      primary: spanWithin(first.span, headerSpan) ? first.span : tops.get(first) ?? member.binding.span,
+      ...(fixEdits === undefined
+        ? {}
+        : {
+            fixes: [{
+              message: new Set(fixEdits.map(({ replacement }) => replacement)).size === 1
+                ? "name the tail"
+                : "name each tail",
+              edits: fixEdits,
+            }],
+          }),
+    });
+    return true;
   }
 
   /**
@@ -47073,7 +47608,9 @@ class Checker {
               member.returnAnnotation,
               0,
               new Map(),
-              new Map([[item.subject, subject]]),
+              // The member's own scope, copied: its own variables are the
+              // scheme's, never fresh ones (#1648).
+              new Map(this.#memberTypeParameters.get(member.binding.symbol) ?? [[item.subject, subject]]),
               this.#constraintImpliedTypes.get(item),
             )
           )),
@@ -49292,6 +49829,25 @@ function openRowInAnnotation(
     }
   }
   return undefined;
+}
+
+/**
+ * Whether a member header writes `name` inside a bare open record (#1648):
+ * such a row is read as the error type once refused, so what it mentions is
+ * out of the checker's sight.
+ */
+function bareRowsMention(member: Resolved.ConstraintMember, name: string): boolean {
+  const mentions = (annotation: Resolved.TypeAnnotation): boolean =>
+    (annotation.kind === "TypeVariable" && annotation.name === name) ||
+    annotationChildren(annotation).some(mentions);
+  const visit = (annotation: Resolved.TypeAnnotation): boolean =>
+    annotation.kind === "Record" && annotation.open && annotation.tail === undefined
+      ? mentions(annotation)
+      : annotationChildren(annotation).some(visit);
+  return [
+    ...member.parameters.flatMap(({ annotation }) => annotation === undefined ? [] : [annotation]),
+    member.returnAnnotation,
+  ].some(visit);
 }
 
 /**
