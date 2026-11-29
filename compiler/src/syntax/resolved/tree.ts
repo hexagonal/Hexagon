@@ -191,6 +191,15 @@ export interface RecordTypeAnnotation {
    * **outermost** expansion wins, because that is the name the reader wrote.
    */
   readonly throughAlias?: string;
+  /**
+   * Where an **open** row reached by substitution for an alias's parameter is
+   * written: the alias argument the reader wrote, before the substitution
+   * re-pointed `span` into the alias's body (#1648). A constraint member
+   * header refuses its own bare `...` there, wherever the alias puts it. Set
+   * on every open row an argument brings, so the alias carrying it never sets
+   * `throughAlias`; a row another alias wrote keeps that alias's.
+   */
+  readonly writtenSpan?: Source.Span;
   readonly span: Source.Span;
 }
 

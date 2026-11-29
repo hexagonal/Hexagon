@@ -452,6 +452,114 @@ describe("#1648 a bare `...` in a member header is refused", () => {
     });
   });
 
+  // A bare `...` written in a parameterized alias's argument is the header's
+  // own: reported and edited at its own `...`, once however often the alias
+  // uses the parameter, and read where the alias's body puts it.
+  describe("a bare tail in an alias's argument", () => {
+    const PAIR = "type Pair(t) = {first: t, second: t}\n";
+
+    test.each([
+      [
+        "a `Pair` parameter: named",
+        PAIR,
+        "m(x: a, p: Pair({n: Int, ...})) -> Int",
+        BARE("{n: Int, ...q}"),
+        "m(x: a, p: Pair({n: Int, ...q})) -> Int",
+        "m(x, p) = p.first.n + p.second.n + x",
+        "m(one, {first = {n = 1, z = 0}, second = {n = 2, z = 9}}) + " +
+          "m(one, {first = {n = 1, s = \"s\"}, second = {n = 1, s = \"t\"}})",
+        7,
+      ],
+      [
+        "a `Pair` parameter the result keeps: one name for both",
+        PAIR,
+        "m(x: a, p: Pair({n: Int, ...})) -> {n: Int, ...}",
+        SHARED("m(x: a, p: Pair({n: Int, ...q})) -> {n: Int, ...q}"),
+        "m(x: a, p: Pair({n: Int, ...q})) -> {n: Int, ...q}",
+        "m(x, p) = p.first",
+        "m(one, {first = {n = 1, z = 5}, second = {n = 2, z = 6}}).z + " +
+          "m(one, {first = {n = 3, w = 1}, second = {n = 4, w = 2}}).n",
+        8,
+      ],
+      [
+        "an alias for a `Vector`: named",
+        "type Vs(t) = Vector(t)\n",
+        "m(x: a, v: Vs({n: Int, ...})) -> Int",
+        BARE("{n: Int, ...q}"),
+        "m(x: a, v: Vs({n: Int, ...q})) -> Int",
+        "m(x, v) = Vector.length(v) + x",
+        "m(one, [{n = 1, z = 2}]) + m(one, [{n = 1, s = \"s\"}, {n = 2, s = \"t\"}])",
+        5,
+      ],
+    ])("%s", async (_what, prefix, header, message, advised, honor, use, out) => {
+      const source = `module Main\n${prefix}constraint C<a> =\n    ${header}\nhonor C<Int> =\n    ${honor}\n` +
+        `let one: Int = 1\nexport let out: Int = ${use}\n`;
+      const { diagnostics } = compileMain(source);
+      expect(diagnostics.map(({ message: text }) => text)).toEqual([message]);
+      const { start, end } = diagnostics[0]!.primary;
+      expect(source.slice(start.offset, end.offset)).toBe("{n: Int, ...}");
+      const fixed = repaired(source, diagnostics[0]!);
+      expect(fixed).toContain(`    ${advised}\n`);
+      expect(await runMain(fixed)).toMatchObject({ out });
+    });
+
+    test("an alias imported from another module: the report and the edit stay in the header", async () => {
+      const lib = "module Lib\nexport type Pair(t) = {first: t, second: t}\n";
+      const source = "module Main\nimport Lib\nconstraint C<a> =\n    m(x: a, p: Lib.Pair({n: Int, ...})) -> Int\n" +
+        "honor C<Int> =\n    m(x, p) = p.first.n + p.second.n\n" +
+        "let one: Int = 1\n" +
+        "export let out: Int = m(one, {first = {n = 1, z = 0}, second = {n = 2, z = 1}}) + " +
+        "m(one, {first = {n = 3, s = \"s\"}, second = {n = 4, s = \"t\"}})\n";
+      const { diagnostics } = compileFiles([["/main.hex", source], ["/lib.hex", lib]]);
+      expect(diagnostics.map(({ message }) => message)).toEqual([BARE("{n: Int, ...q}")]);
+      expect(Number(diagnostics[0]!.primary.fileId)).toBe(0);
+      const fixed = repaired(source, diagnostics[0]!);
+      expect(fixed).toContain("m(x: a, p: Lib.Pair({n: Int, ...q})) -> Int\n");
+      expect(await runProject([["/main.hex", fixed], ["/lib.hex", lib]])).toMatchObject({ out: 10 });
+    });
+
+    test("an alias writing a tail of its own and taking a bare-tail argument: both said, in one report", async () => {
+      const { diagnostics } = compileMain(
+        "module Main\ntype Tagged(t) = {tag: t, ...}\nconstraint C<a> =\n    m(x: a, p: Tagged({n: Int, ...})) -> Int\n",
+      );
+      expect(diagnostics.map(({ message }) => message)).toEqual([
+        "`...` in a member header has no body to solve it; name the tail: `{n: Int, ...q}`; and `Tagged` " +
+          "writes one; write the record here with its tail named, as `...r`",
+      ]);
+      expect(diagnostics[0]!.fixes).toBeUndefined();
+      expect(await runMain(
+        "module Main\nconstraint C<a> =\n    m(x: a, p: {tag: {n: Int, ...q}, ...r}) -> Int\n" +
+        "honor C<Int> =\n    m(x, p) = p.tag.n + x\n" +
+        "let one: Int = 1\n" +
+        "export let out: Int = m(one, {tag = {n = 1, z = 0}, w = 2}) + m(one, {tag = {n = 2}})\n",
+      )).toMatchObject({ out: 5 });
+    });
+
+    test("an alias argument that is itself an alias's record keeps that alias's name", () => {
+      expect(projectDiagnostics(
+        "module Main\ntype Row = {n: Int, ...}\n" + PAIR + "constraint C<a> =\n    m(x: a, p: Pair(Row)) -> Int\n",
+      )).toEqual([
+        "`...` in a member header has no body to solve it, and `Row` writes one; write the record here with " +
+          "its tail named, as `...q`",
+      ]);
+    });
+
+    test("an alias using its parameter both ways: closed, no edit", async () => {
+      const both = "type Both(t) = {get: () -> t, put: (t) -> Unit}\n";
+      const { diagnostics } = compileMain(
+        `module Main\n${both}constraint C<a> =\n    m(x: a, p: Both({n: Int, ...})) -> Int\n`,
+      );
+      expect(diagnostics.map(({ message }) => message)).toEqual([CLOSE("{n: Int}")]);
+      expect(diagnostics[0]!.fixes).toBeUndefined();
+      expect(await runMain(
+        `module Main\n${both}constraint C<a> =\n    m(x: a, p: Both({n: Int})) -> Int\n` +
+        "honor C<Int> =\n    m(x, p) = p.get().n + x\n" +
+        "let one: Int = 1\n" +
+        "export let out: Int = m(one, {get = () => {n = 2}, put = (r) => ()})\n",
+      )).toMatchObject({ out: 3 });
+    });
+  });
+
   test("an unmentioned subject is reported beside the bare tail, in one round", () => {
     expect(projectDiagnostics("module Main\nconstraint C<a> =\n    m(r: {n: Int, ...}) -> Int\n")).toEqual([
       "the member `m` does not mention `C`'s subject `a`, so no call can determine which `C` instance " +

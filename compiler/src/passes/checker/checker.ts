@@ -46064,6 +46064,32 @@ class Checker {
           return undefined;
       }
     };
+    // The header's own text. A row an alias's argument writes is the
+    // header's, however the alias carries it (`writtenSpan`): advised at its
+    // own `...`, once however often the alias's body uses the parameter.
+    const headerSpan: Source.Span = { ...member.binding.span, end: member.returnAnnotation.span.end };
+    const ownRecord = (record: Resolved.RecordTypeAnnotation): Resolved.RecordTypeAnnotation => {
+      const written = record.writtenSpan;
+      if (written === undefined || record.throughAlias !== undefined || !spanWithin(written, headerSpan)) {
+        return record;
+      }
+      return { ...record, span: written };
+    };
+    const keyOf = (record: Resolved.RecordTypeAnnotation): string =>
+      `${Number(record.span.fileId)}:${record.span.start.offset}:${record.span.end.offset}`;
+    interface Occurrence {
+      readonly record: Resolved.RecordTypeAnnotation;
+      /** The parameter or result annotation it stands in: a report's place where its own is elsewhere. */
+      readonly top: Source.Span;
+      handed: boolean;
+      built: boolean;
+      resultRow: boolean;
+      held: boolean;
+      unsure: boolean;
+    }
+    const occurrences = new Map<string, Occurrence>();
+    const heldNamed = new Map<string, { readonly record: Resolved.RecordTypeAnnotation; readonly name: string }>();
+    let top: Source.Span = headerSpan;
     const visit = (
       annotation: Resolved.TypeAnnotation,
       handed: boolean,
@@ -46072,24 +46098,25 @@ class Checker {
       unsure: boolean,
     ): void => {
       if (annotation.kind === "Record" && annotation.open) {
-        if (annotation.tail === undefined) {
-          order.push(annotation);
-          if (!handed || unsure) {
-            // A built row is closed or kept whole; what it nests goes with it.
-            built.push({
-              record: annotation,
-              dot: dotOf(annotation),
-              resultRow: resultRow && !unsure,
-              nestedBare: containsBare(annotation),
-              unsure,
-            });
-            return;
+        const record = ownRecord(annotation);
+        if (record.tail === undefined) {
+          const key = keyOf(record);
+          const seen = occurrences.get(key);
+          const isBuilt = !handed || unsure;
+          if (seen === undefined) {
+            occurrences.set(key, { record, top, handed: !isBuilt, built: isBuilt, resultRow, held, unsure });
+          } else {
+            // One row the alias's body uses again: its uses must agree.
+            seen.handed ||= !isBuilt;
+            seen.built ||= isBuilt;
+            seen.resultRow &&= resultRow;
+            seen.held &&= held;
+            seen.unsure ||= unsure;
           }
-          const row = { record: annotation, dot: dotOf(annotation) };
-          handedBare.push(row);
-          if (held) heldTailed.push({ record: annotation, name: row });
+          // A built row is closed or kept whole; what it nests goes with it.
+          if (isBuilt) return;
         } else if (handed && held && !unsure) {
-          heldTailed.push({ record: annotation, name: annotation.tail });
+          heldNamed.set(keyOf(record), { record, name: record.tail });
         }
       }
       if (annotation.kind === "Function") {
@@ -46111,8 +46138,34 @@ class Checker {
     };
     const parameters = member.parameters.flatMap(({ annotation }) => annotation === undefined ? [] : [annotation]);
     for (const annotation of [...parameters, member.returnAnnotation]) names(annotation);
-    for (const annotation of parameters) visit(annotation, true, false, true, false);
+    for (const annotation of parameters) {
+      top = annotation.span;
+      visit(annotation, true, false, true, false);
+    }
+    top = member.returnAnnotation.span;
     visit(member.returnAnnotation, false, true, false, false);
+    const tops = new Map<Resolved.RecordTypeAnnotation, Source.Span>();
+    for (const occurrence of occurrences.values()) {
+      const { record } = occurrence;
+      order.push(record);
+      tops.set(record, occurrence.top);
+      // Uses that disagree on the way the record travels are read both ways.
+      const unsure = occurrence.unsure || (occurrence.handed && occurrence.built);
+      if (occurrence.built || unsure) {
+        built.push({
+          record,
+          dot: dotOf(record),
+          resultRow: occurrence.resultRow && !unsure,
+          nestedBare: containsBare(record),
+          unsure,
+        });
+        continue;
+      }
+      const row = { record, dot: dotOf(record) };
+      handedBare.push(row);
+      if (occurrence.held) heldTailed.push({ record, name: row });
+    }
+    heldTailed.push(...heldNamed.values());
     const first = order.slice().sort((left, right) => left.span.start.offset - right.span.start.offset)[0];
     if (first === undefined) return false;
     const nextName = (): string => {
@@ -46128,8 +46181,10 @@ class Checker {
     };
     // In source order, so the first bare tail is `...q`.
     const freshNames = new Map<Row, string>();
+    // The header's own rows first, so the first it writes is `...q`.
+    const aliasLast = (row: Row): number => row.record.throughAlias === undefined ? 0 : 1;
     for (const row of [...handedBare].sort((left, right) =>
-      left.record.span.start.offset - right.record.span.start.offset
+      aliasLast(left) - aliasLast(right) || left.record.span.start.offset - right.record.span.start.offset
     )) {
       freshNames.set(row, nextName());
     }
@@ -46259,7 +46314,9 @@ class Checker {
     this.#diagnostics.add({
       severity: "error",
       message,
-      primary: first.span,
+      // Never outside the header: a row an alias writes is reported where
+      // the header names the alias.
+      primary: spanWithin(first.span, headerSpan) ? first.span : tops.get(first) ?? member.binding.span,
       ...(fixEdits === undefined
         ? {}
         : {

@@ -6695,7 +6695,7 @@ class Resolver {
     }
     if (annotation.kind === "TypeVariable") {
       const replacement = substitutions.get(annotation.name.text);
-      if (replacement !== undefined) return withTypeSpan(replacement, annotation.span);
+      if (replacement !== undefined) return withTypeSpan(markWrittenRows(replacement), annotation.span);
       return {
         kind: "TypeVariable",
         name: annotation.name.text,
@@ -8863,7 +8863,9 @@ function markOpenRowsThroughAlias(
         return {
           ...inner,
           fields: inner.fields.map((field) => ({ ...field, annotation: mark(field.annotation) })),
-          ...(inner.open ? { throughAlias: alias } : {}),
+          // A row an argument brought is not this alias's: it keeps the
+          // alias that wrote it, or none where the reader wrote it (#1648).
+          ...(inner.open && inner.writtenSpan === undefined ? { throughAlias: alias } : {}),
         };
       case "Tuple":
         return { ...inner, elements: inner.elements.map(mark) };
@@ -8890,6 +8892,49 @@ function markOpenRowsThroughAlias(
   return mark(type);
 }
 
+/**
+ * An alias argument's open rows, stamped with where they stand before the
+ * substitution re-points them into the alias's body
+ * (`Resolved.RecordTypeAnnotation.writtenSpan`, #1648), so the alias carrying
+ * them does not claim them (`markOpenRowsThroughAlias`). A row an alias the
+ * argument names writes keeps that alias's `throughAlias`. The first stamp
+ * wins: it is where the use wrote the argument.
+ */
+function markWrittenRows(type: Resolved.TypeAnnotation): Resolved.TypeAnnotation {
+  const mark = (inner: Resolved.TypeAnnotation): Resolved.TypeAnnotation => {
+    switch (inner.kind) {
+      case "Record":
+        return {
+          ...inner,
+          fields: inner.fields.map((field) => ({ ...field, annotation: mark(field.annotation) })),
+          ...(inner.open && inner.writtenSpan === undefined ? { writtenSpan: inner.span } : {}),
+        };
+      case "Tuple":
+        return { ...inner, elements: inner.elements.map(mark) };
+      case "Function":
+        return { ...inner, parameters: inner.parameters.map(mark), result: mark(inner.result) };
+      case "Vector":
+      case "Set":
+      case "Array":
+      case "JsSet":
+      case "Node":
+        return { ...inner, element: mark(inner.element) };
+      case "Nullable":
+        return { ...inner, value: mark(inner.value) };
+      case "Map":
+      case "JsMap":
+        return { ...inner, key: mark(inner.key), value: mark(inner.value) };
+      case "RecordDeclaration":
+      case "Union":
+      case "ExternType":
+        return { ...inner, arguments: inner.arguments.map(mark) };
+      default:
+        return inner;
+    }
+  };
+  return mark(type);
+}
+
 function withTypeSpan(type: Resolved.TypeAnnotation, span: Source.Span): Resolved.TypeAnnotation {
   // A substituted type is re-pointed at the position it was substituted *into*,
   // so a diagnostic about an alias body carets the alias body. A hole keeps its
@@ -8905,7 +8950,10 @@ function substituteResolvedType(
   span = type.span,
 ): Resolved.TypeAnnotation {
   if (type.kind === "Hole") return type;
-  if (type.kind === "TypeVariable") return withTypeSpan(replacements.get(type.name) ?? type, span);
+  if (type.kind === "TypeVariable") {
+    const replacement = replacements.get(type.name);
+    return replacement === undefined ? withTypeSpan(type, span) : withTypeSpan(markWrittenRows(replacement), span);
+  }
   if (type.kind === "Tuple") return { ...type, elements: type.elements.map((element) => substituteResolvedType(element, replacements)), span };
   if (type.kind === "Record") return {
     ...type,
