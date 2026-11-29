@@ -195,8 +195,11 @@ describe("Functions specification conformance", () => {
     expect(reports("let x: Nat = Signed.fromInt(3)").map(([message, at]) => [message!.includes("face"), at]))
       .toEqual([[true, "Signed.fromInt"]]);
     // A member passed as a value is no operation: `let x: Int = f(n, n)` would
-    // not compile, so no face is offered — the reference itself is typed.
-    expect(reports(n + "let f = Signed.subtract\nlet x = f(n, n)")).toEqual([[signed, "Signed.subtract"]]);
+    // not compile, so no face is offered. A bare member reference is a value
+    // (#1648), so `f` generalizes as `let f = d` would and the demand is copied
+    // at `f`'s call, where the report stands; a reference handed on is typed
+    // where it is written.
+    expect(reports(n + "let f = Signed.subtract\nlet x = f(n, n)")).toEqual([[signed, "f"]]);
     expect(reports(n + "let apply(g, a, b) = g(a, b)\nlet x = apply(Signed.subtract, n, n)"))
       .toEqual([[signed, "Signed.subtract"]]);
     expect(reports(n + "let f: (Int, Int) -> Int = Signed.subtract\nlet x = f(n, n)")).toEqual([]);

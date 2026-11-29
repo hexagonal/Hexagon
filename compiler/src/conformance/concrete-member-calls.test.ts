@@ -610,16 +610,24 @@ describe("what the clause does not reach", () => {
 
   test("a member reference as a value keeps the forwarder's denotation", async () => {
     // §6.1's constrained-function-as-value bullet owns this, and it is a
-    // reference rather than a call: the eta-expansion closes over the evidence
-    // in scope, which is what a consumer of the value expects to find.
-    const source = "let render3 = show\nexport let one: String = render3(13)\n";
+    // reference rather than a call. A bare member reference is a syntactic
+    // value (#1648), so the alias generalizes and is the forwarder itself, its
+    // consumers appending the evidence as they would to `show`; at a binding
+    // whose annotation fixes the type, the eta-expansion closes over the
+    // evidence in scope, which is what a consumer of the value expects to find.
+    // Neither is the instance's seat.
+    const source = "let render3 = show\nexport let one: String = render3(13)\n" +
+      "let render4: (Int) -> String = show\nexport let two: String = render4(14)\n";
     const text = emitted(source);
 
-    expect(text).toContain("const render3 = __arg0 => show(__arg0, __Show_Int);");
-    expect(text).not.toContain("const render3 = __Show_Int_show");
+    expect(text).toContain("const render3 = show;");
+    expect(text).toContain("const one = render3(13, __Show_Int);");
+    expect(text).toContain("const render4 = __arg0 => show(__arg0, __Show_Int);");
+    expect(text).not.toContain("__Show_Int_show");
 
     const main = await runMain("module Main\n\n" + source);
     expect(main["one"]).toBe("13");
+    expect(main["two"]).toBe("14");
   });
 
   test("interpolation and comparison keep their own routes", () => {
