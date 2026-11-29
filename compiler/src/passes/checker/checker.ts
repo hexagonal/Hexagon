@@ -45916,6 +45916,189 @@ class Checker {
   }
 
   /**
+   * A constraint member header's bare `...` (#1648). A header is a signature
+   * with no body beneath it, and a bare tail is an inference variable only a
+   * body solves: at the declaration it would be one variable shared by every
+   * use, and each honor seat re-reads the header with a fresh one, so an honor
+   * body could read or drop fields no caller knows about.
+   *
+   * One report per header, at its first `...` in source order, wherever it
+   * sits — a parameter, the result, nested, or carried by a `type` alias —
+   * whose advice reaches a program an honor can meet:
+   *
+   *  * **Every bare row is handed** to the body (a parameter, under no arrow):
+   *    name each tail, each its own name (two bare tails are two tails). A
+   *    named tail is declared (#520), general at every use, and a body that
+   *    reads only the fields the row names is unchanged.
+   *  * **A row the body makes** (the result, or one it hands a callback) where
+   *    a parameter has a tail: the made row keeps that tail, so the body can
+   *    return what it was handed. A fresh name there would be every extension,
+   *    which no body can build.
+   *  * **A made row and no parameter tail**: the body builds the record, and
+   *    has exactly the fields it writes, so the record closes.
+   *
+   * The edit is offered where it is unambiguous: every `...` written in the
+   * header itself (an alias's is the alias's to change), and, for a made row,
+   * exactly one parameter tail and every made row the result's own, under no
+   * arrow. Closing a row is a choice of fields, so it is never an edit.
+   *
+   * Returns whether the header was refused, so its rows can be read as the
+   * error type and nothing downstream reports the same mistake again.
+   */
+  #refuseBareMemberTails(member: Resolved.ConstraintMember): boolean {
+    interface Bare {
+      readonly record: Resolved.RecordTypeAnnotation;
+      /** Handed to the body: in a parameter, under no arrow. */
+      readonly handed: boolean;
+      /** The result's own row, under no arrow. */
+      readonly resultRow: boolean;
+    }
+    const bare: Bare[] = [];
+    const taken = new Set<string>();
+    // The tails a parameter hands the body, named ones by their name.
+    const handedNamed: string[] = [];
+    const visit = (annotation: Resolved.TypeAnnotation, handed: boolean, resultRow: boolean): void => {
+      if (annotation.kind === "Record" && annotation.open) {
+        if (annotation.tail === undefined) {
+          bare.push({ record: annotation, handed, resultRow });
+        } else {
+          taken.add(annotation.tail);
+          if (handed && !handedNamed.includes(annotation.tail)) handedNamed.push(annotation.tail);
+        }
+      }
+      if (annotation.kind === "TypeVariable") taken.add(annotation.name);
+      const underArrow = annotation.kind === "Function";
+      for (const child of annotationChildren(annotation)) {
+        visit(child, handed && !underArrow, resultRow && !underArrow);
+      }
+    };
+    member.parameters.forEach(({ annotation }) => {
+      if (annotation !== undefined) visit(annotation, true, false);
+    });
+    visit(member.returnAnnotation, false, true);
+    const first = bare[0];
+    if (first === undefined) return false;
+    const nextName = (): string => {
+      for (let round = 0; ; round += 1) {
+        for (const letter of ["q", "r", "s", "t", "u", "v", "w"]) {
+          const name = round === 0 ? letter : `${letter}${round}`;
+          if (!taken.has(name)) {
+            taken.add(name);
+            return name;
+          }
+        }
+      }
+    };
+    const handedBare = bare.filter(({ handed }) => handed);
+    const made = bare.filter(({ handed }) => !handed);
+    // Each handed bare tail its own name; every tail a parameter hands, in
+    // source order, named ones first met included.
+    const handedNames = new Map(handedBare.map((each) => [each, nextName()] as const));
+    const parameterTails = [...handedNamed, ...handedNames.values()];
+    const shared = parameterTails[0];
+    const names = new Map<Bare, string>(handedNames);
+    if (shared !== undefined) for (const each of made) names.set(each, shared);
+    // Where each `...` stands: the last thing its record writes before `}`.
+    const dots = new Map(bare.map((each) => {
+      const { record } = each;
+      if (record.throughAlias !== undefined) return [each, undefined] as const;
+      const text = this.#sourceSlice(record.span);
+      if (text === undefined) return [each, undefined] as const;
+      const at = text.lastIndexOf("...");
+      if (at < 0 || !/^\s*,?\s*\}[\s)]*$/u.test(text.slice(at + 3))) return [each, undefined] as const;
+      return [each, record.span.start.offset + at] as const;
+    }));
+    const located = bare.every((each) => dots.get(each) !== undefined);
+    /** The source in `span`, with every bare tail inside it named. */
+    const rewritten = (span: Source.Span): string | undefined => {
+      let text = this.#sourceSlice(span);
+      if (text === undefined) return undefined;
+      const inside = bare
+        .flatMap((each) => {
+          const at = dots.get(each);
+          const name = names.get(each);
+          return at !== undefined && name !== undefined && at >= span.start.offset && at < span.end.offset
+            ? [{ at, name }]
+            : [];
+        })
+        .sort((left, right) => right.at - left.at);
+      for (const { at, name } of inside) {
+        const from = at - span.start.offset + 3;
+        text = text.slice(0, from) + name + text.slice(from);
+      }
+      return text;
+    };
+    // A record a function type's parameter list wraps is shown without it.
+    const unwrapped = (text: string): string => {
+      let shown = text;
+      while (shown.startsWith("(") && shown.endsWith(")")) shown = shown.slice(1, -1).trim();
+      return shown;
+    };
+    const HEAD = "`...` in a member header has no body to solve it";
+    let message: string;
+    let edits: readonly Bare[] | undefined;
+    if (made.length === 0) {
+      const shown = first.record.throughAlias === undefined ? rewritten(first.record.span) : undefined;
+      message = first.record.throughAlias !== undefined
+        ? `${HEAD}, and \`${first.record.throughAlias}\` writes one; ` +
+          `write the record here with its tail named, as \`...${names.get(first)!}\``
+        : shown === undefined
+        ? `${HEAD}; name the tail, as \`...${names.get(first)!}\``
+        : `${HEAD}; name the tail: \`${unwrapped(shown)}\``;
+      edits = located ? bare : undefined;
+    } else if (shared !== undefined) {
+      // The whole header, rewritten: the made row and the handed one it keeps
+      // are two places, and the reader sees both at once.
+      const header = located
+        ? rewritten({ ...member.binding.span, end: member.returnAnnotation.span.end })
+        : undefined;
+      message = header === undefined
+        ? `${HEAD}; name the tail, and write the same name where the result keeps the parameter's ` +
+          `fields, as \`...${shared}\``
+        : `${HEAD}; name the tail, and write the same name where the result keeps the parameter's ` +
+          `fields: \`${header}\``;
+      edits = located && parameterTails.length === 1 && made.every(({ resultRow }) => resultRow)
+        ? bare
+        : undefined;
+    } else {
+      const record = made[0]!.record;
+      const text = record.throughAlias === undefined ? this.#sourceSlice(record.span) : undefined;
+      const closed = text === undefined
+        ? undefined
+        : unwrapped(text.replace(/\s*,?\s*\.\.\.(?=\s*,?\s*\}[\s)]*$)/u, "").replace(/,(\s*\})/u, "$1"));
+      message = `${HEAD}; a record the body builds has exactly the fields it writes, so write them in full` +
+        (closed === undefined ? "" : `: \`${closed}\``);
+      edits = undefined;
+    }
+    const source = this.#sourceText;
+    const fixEdits = source !== undefined && edits !== undefined
+      ? (() => {
+          const file = new Source.File(Source.fileId(this.#fileId), this.#modulePath ?? "", source);
+          return edits.map((each) => {
+            const at = dots.get(each)!;
+            return { span: file.span(at, at + 3), replacement: `...${names.get(each)!}` };
+          });
+        })()
+      : undefined;
+    this.#diagnostics.add({
+      severity: "error",
+      message,
+      primary: first.record.span,
+      ...(fixEdits === undefined
+        ? {}
+        : {
+            fixes: [{
+              message: new Set(fixEdits.map(({ replacement }) => replacement)).size === 1
+                ? "name the tail"
+                : "name each tail",
+              edits: fixEdits,
+            }],
+          }),
+    });
+    return true;
+  }
+
+  /**
    * Products §4's **"Where `...` may be written"**, at the two declarations
    * that may not write it (#962).
    *
@@ -45953,114 +46136,6 @@ class Checker {
    * per field or slot however many open rows its type holds: the reader's edit
    * is to that one type.
    */
-  /**
-   * A constraint member header's bare `...` (#1648). A header is a signature
-   * with no body beneath it, and a bare tail is an inference variable only a
-   * body solves: at the declaration it would be one variable shared by every
-   * use, and each honor seat re-reads the header with a fresh one, so an honor
-   * body could read or drop fields no caller knows about. A **named** tail is
-   * declared, general at every use and rigid in every body (#520), which is
-   * what the header means.
-   *
-   * One report per header, at its first `...` in source order, wherever it
-   * sits — a parameter, the result, nested, or carried by a `type` alias. The
-   * repair names each bare tail with a name of its own (two bare tails are two
-   * tails), offered as an edit only where every `...` is written in the header
-   * itself (an alias's is the alias's to change) and stands in a row the body
-   * is handed (`handedOnly` below).
-   *
-   * Returns whether the header was refused, so its rows can be read as the
-   * error type and nothing downstream reports the same mistake again.
-   */
-  #refuseBareMemberTails(member: Resolved.ConstraintMember): boolean {
-    const bare: Resolved.RecordTypeAnnotation[] = [];
-    const taken = new Set<string>();
-    // Whether every bare row is one a body is *handed*: in a parameter, under
-    // no arrow. Named there, it is what the bare row meant to a caller, and
-    // an honor body that only reads the fields the row names is unchanged.
-    // A row the body must *make* — in the result, or one it hands a callback —
-    // has no such reading once named (a body cannot make every extension), so
-    // the repair there is the author's to choose and no edit is offered.
-    let handedOnly = true;
-    const visit = (annotation: Resolved.TypeAnnotation, handed: boolean): void => {
-      if (annotation.kind === "Record" && annotation.open) {
-        if (annotation.tail === undefined) {
-          bare.push(annotation);
-          if (!handed) handedOnly = false;
-        } else {
-          taken.add(annotation.tail);
-        }
-      }
-      if (annotation.kind === "TypeVariable") taken.add(annotation.name);
-      for (const child of annotationChildren(annotation)) visit(child, handed && annotation.kind !== "Function");
-    };
-    member.parameters.forEach(({ annotation }) => {
-      if (annotation !== undefined) visit(annotation, true);
-    });
-    visit(member.returnAnnotation, false);
-    const first = bare[0];
-    if (first === undefined) return false;
-    const nextName = (): string => {
-      for (let round = 0; ; round += 1) {
-        for (const letter of ["q", "r", "s", "t", "u", "v", "w"]) {
-          const name = round === 0 ? letter : `${letter}${round}`;
-          if (!taken.has(name)) {
-            taken.add(name);
-            return name;
-          }
-        }
-      }
-    };
-    const names = bare.map(() => nextName());
-    // Where each `...` stands: the last thing its record writes before `}`.
-    const dots = bare.map((record) => {
-      if (record.throughAlias !== undefined) return undefined;
-      const text = this.#sourceSlice(record.span);
-      if (text === undefined) return undefined;
-      const at = text.lastIndexOf("...");
-      if (at < 0 || !/^\s*,?\s*\}[\s)]*$/u.test(text.slice(at + 3))) return undefined;
-      return record.span.start.offset + at;
-    });
-    const rewritten = (record: Resolved.RecordTypeAnnotation): string | undefined => {
-      let text = this.#sourceSlice(record.span);
-      if (text === undefined) return undefined;
-      const inside = bare
-        .map((each, index) => ({ at: dots[index], name: names[index]! }))
-        .filter(({ at }) => at !== undefined && at >= record.span.start.offset && at < record.span.end.offset)
-        .sort((left, right) => right.at! - left.at!);
-      for (const { at, name } of inside) {
-        const from = at! - record.span.start.offset + 3;
-        text = text.slice(0, from) + name + text.slice(from);
-      }
-      // A record a function type's parameter list wraps is shown without it.
-      while (text.startsWith("(") && text.endsWith(")")) text = text.slice(1, -1).trim();
-      return text;
-    };
-    const shown = first.throughAlias === undefined ? rewritten(first) : undefined;
-    const message = first.throughAlias !== undefined
-      ? `\`...\` in a member header has no body to solve it, and \`${first.throughAlias}\` writes one; ` +
-        `write the record here with its tail named, as \`...${names[0]!}\``
-      : shown === undefined
-      ? `\`...\` in a member header has no body to solve it; name the tail, as \`...${names[0]!}\``
-      : `\`...\` in a member header has no body to solve it; name the tail: \`${shown}\``;
-    const text = this.#sourceText;
-    const edits = text !== undefined && handedOnly && dots.every((at) => at !== undefined)
-      ? (() => {
-          const file = new Source.File(Source.fileId(this.#fileId), this.#modulePath ?? "", text);
-          return dots.map((at, index) => ({ span: file.span(at!, at! + 3), replacement: `...${names[index]!}` }));
-        })()
-      : undefined;
-    this.#diagnostics.add({
-      severity: "error",
-      message,
-      primary: first.span,
-      ...(edits === undefined
-        ? {}
-        : { fixes: [{ message: bare.length === 1 ? "name the tail" : "name each tail", edits }] }),
-    });
-    return true;
-  }
-
   #rejectOpenRowsInDeclarations(module: Resolved.Module): void {
     for (const item of module.items) {
       if (item.kind === "RecordDeclaration") {

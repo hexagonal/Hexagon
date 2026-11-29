@@ -32,6 +32,14 @@ import { typeScriptErrors } from "../support/typescript-check.js";
 const BARE = (record: string): string =>
   `\`...\` in a member header has no body to solve it; name the tail: \`${record}\``;
 
+const SHARED = (header: string): string =>
+  "`...` in a member header has no body to solve it; name the tail, and write the same name " +
+  `where the result keeps the parameter's fields: \`${header}\``;
+
+const CLOSE = (record: string): string =>
+  "`...` in a member header has no body to solve it; a record the body builds has exactly the " +
+  `fields it writes, so write them in full: \`${record}\``;
+
 const OPEN_ROW = (rendered: string): string =>
   `this record may have more fields (\`${rendered}\`), so it cannot cross the ` +
   "foreign boundary at this position: a field the declaration does not name would " +
@@ -118,44 +126,82 @@ describe("#1648 a bare `...` in a member header is refused", () => {
     expect(diagnostics.map(({ message }) => message)).toEqual([BARE("{p: Int, ...s}")]);
   });
 
-  // A row the body must *make* has no named reading the body could meet, so
-  // the repair is the author's: no edit. The usual one shares the tail the
-  // parameter is handed.
-  test("in the result: one report, no edit; the shared-tail rewrite runs at two shapes", async () => {
-    const source = (result: string, parameter: string): string => "module Main\n" +
-      "constraint C<a> =\n" +
-      `    m(x: a, r: ${parameter}) -> ${result}\n` +
-      "honor C<Int> =\n" +
-      "    m(x, r) = {r with n = r.n + x}\n" +
+  // A row the body must *make* — the result, or one it hands a callback — is
+  // one no fresh name could describe (no body builds every extension), so the
+  // advice keeps the parameter's tail where there is one, and closes the row
+  // where there is none. Each is followed literally, and an honor for it runs.
+  describe("a row the body makes", () => {
+    const HONOR_RETURNS_R = "honor C<Int> =\n" +
+      "    m(x, r) = r\n" +
       "let one: Int = 1\n" +
       "export let out: Int = m(one, {n = 1, z = 5}).z\n" +
-      "export let more: String = m(one, {n = 1, w = \"s\"}).w\n";
-    const refused = compileMain(source("{n: Int, ...}", "{n: Int, ...q}")).diagnostics;
-    expect(refused.map(({ message }) => message)).toEqual([BARE("{n: Int, ...r}")]);
-    expect(refused[0]!.fixes).toBeUndefined();
-    expect(await runMain(source("{n: Int, ...q}", "{n: Int, ...q}"))).toMatchObject({ out: 5, more: "s" });
-  });
+      "export let more: String = m(one, {n = 2, w = \"s\"}).w\n";
 
-  test("in a parameter and the result: one report for the header", () => {
-    const diagnostics = compileMain(
-      "module Main\n" +
-      "constraint C<a> =\n" +
-      "    m(x: a, r: {n: Int, ...}) -> {n: Int, ...}\n" +
-      "honor C<Int> =\n" +
-      "    m(x, r) = {n = r.n + x}\n" +
-      "let one: Int = 1\n" +
-      "export let out: Int = m(one, {n = 1, z = 5}).n\n",
-    ).diagnostics;
-    expect(diagnostics.map(({ message }) => message)).toEqual([BARE("{n: Int, ...q}")]);
-    expect(diagnostics[0]!.fixes).toBeUndefined();
-  });
+    test("in the result, beside a bare parameter tail: one name for both, and the edit writes it", async () => {
+      const source = "module Main\nconstraint C<a> =\n" +
+        "    m(x: a, r: {n: Int, ...}) -> {n: Int, ...}\n" + HONOR_RETURNS_R;
+      const { diagnostics } = compileMain(source);
+      expect(diagnostics.map(({ message }) => message)).toEqual([SHARED("m(x: a, r: {n: Int, ...q}) -> {n: Int, ...q}")]);
+      const fixed = repaired(source, diagnostics[0]!);
+      expect(fixed).toContain("    m(x: a, r: {n: Int, ...q}) -> {n: Int, ...q}\n");
+      expect(await runMain(fixed)).toMatchObject({ out: 5, more: "s" });
+    });
 
-  test("in a callback's parameter: one report, no edit", () => {
-    const diagnostics = compileMain(
-      "module Main\nconstraint C<a> =\n    m(x: a, f: ({n: Int, ...}) -> Int) -> Int\n",
-    ).diagnostics;
-    expect(diagnostics.map(({ message }) => message)).toEqual([BARE("{n: Int, ...q}")]);
-    expect(diagnostics[0]!.fixes).toBeUndefined();
+    test("in the result, beside a named parameter tail: that name, and an update keeps it", async () => {
+      const source = "module Main\nconstraint C<a> =\n" +
+        "    m(x: a, r: {n: Int, ...p}) -> {n: Int, ...}\n" +
+        "honor C<Int> =\n" +
+        "    m(x, r) = {r with n = r.n + x}\n" +
+        "let one: Int = 1\n" +
+        "export let out: Int = m(one, {n = 1, z = 5}).z + m(one, {n = 1, z = 5}).n\n" +
+        "export let more: String = m(one, {n = 2, w = \"s\"}).w\n";
+      const { diagnostics } = compileMain(source);
+      expect(diagnostics.map(({ message }) => message)).toEqual([SHARED("m(x: a, r: {n: Int, ...p}) -> {n: Int, ...p}")]);
+      expect(await runMain(repaired(source, diagnostics[0]!))).toMatchObject({ out: 7, more: "s" });
+    });
+
+    test("two parameter tails: the advice names the first, and no edit chooses", async () => {
+      const source = "module Main\nconstraint C<a> =\n" +
+        "    m(x: a, r: {n: Int, ...}, s: {p: Int, ...}) -> {n: Int, ...}\n";
+      const { diagnostics } = compileMain(source);
+      const header = "m(x: a, r: {n: Int, ...q}, s: {p: Int, ...r}) -> {n: Int, ...q}";
+      expect(diagnostics.map(({ message }) => message)).toEqual([SHARED(header)]);
+      expect(diagnostics[0]!.fixes).toBeUndefined();
+      expect(await runMain(
+        "module Main\nconstraint C<a> =\n    " + header + "\n" +
+        "honor C<Int> =\n    m(x, r, s) = r\n" +
+        "let one: Int = 1\n" +
+        "export let out: Int = m(one, {n = 1, z = 5}, {p = 1}).z\n" +
+        "export let more: Bool = m(one, {n = 2, w = True}, {p = 1, y = 0}).w\n",
+      )).toMatchObject({ out: 5, more: true });
+    });
+
+    test("in the result with no parameter tail: the record closes", async () => {
+      const source = "module Main\nconstraint C<a> =\n    m(x: a) -> {n: Int, ...}\n";
+      const { diagnostics } = compileMain(source);
+      expect(diagnostics.map(({ message }) => message)).toEqual([CLOSE("{n: Int}")]);
+      expect(diagnostics[0]!.fixes).toBeUndefined();
+      expect(await runMain(
+        "module Main\nconstraint C<a> =\n    m(x: a) -> {n: Int}\n" +
+        "honor C<Int> =\n    m(x) = {n = x + 1}\n" +
+        "honor C<String> =\n    m(x) = {n = 7}\n" +
+        "let one: Int = 1\n" +
+        "export let out: Int = m(one).n + m(\"s\").n\n",
+      )).toMatchObject({ out: 9 });
+    });
+
+    test("under a callback's parameter with no parameter tail: the record closes", async () => {
+      const source = "module Main\nconstraint C<a> =\n    m(x: a, f: ({n: Int, ...}) -> Int) -> Int\n";
+      const { diagnostics } = compileMain(source);
+      expect(diagnostics.map(({ message }) => message)).toEqual([CLOSE("{n: Int}")]);
+      expect(diagnostics[0]!.fixes).toBeUndefined();
+      expect(await runMain(
+        "module Main\nconstraint C<a> =\n    m(x: a, f: ({n: Int}) -> Int) -> Int\n" +
+        "honor C<Int> =\n    m(x, f) = f({n = x})\n" +
+        "let one: Int = 1\n" +
+        "export let out: Int = m(one, (r) => r.n + 1)\n",
+      )).toMatchObject({ out: 2 });
+    });
   });
 
   test("two members: one report each, and the default body under one adds none", () => {
