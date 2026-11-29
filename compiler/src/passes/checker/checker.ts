@@ -7448,6 +7448,34 @@ class Checker {
   /** A constraint's implied-type variables, by id, to the constraint's name. */
   readonly #impliedTypeVariables = new Map<number, string>();
   /**
+   * A constraint member's **own** type variables, by id, to the member
+   * (#1648): a name the header writes that is neither the subject nor an
+   * implied type. Declared at the header with no constraints, so a body that
+   * demands one of it, or fixes it, is refused in this family's wording; the
+   * declaration's copy and every honor seat's are both here.
+   */
+  readonly #memberOwnVariables = new Map<number, { readonly constraint: string; readonly member: string }>();
+  /**
+   * Set exactly while a constraint member's header is elaborated (the
+   * declaration, an honor seat): a type variable `#annotationType` meets for
+   * the first time is that member's own.
+   */
+  #memberOwnMint: { readonly constraint: string; readonly member: string } | undefined;
+  /**
+   * Each member's name scope at its declaration (#1648): the subject and the
+   * member's own variables, so a later reading of the header (publication)
+   * names the scheme's own variables rather than minting new ones.
+   */
+  readonly #memberTypeParameters = new Map<Resolved.SymbolId, ReadonlyMap<string, Mono>>();
+  /**
+   * The member headers refused for writing a bare `...` (#1648), and, while
+   * one of them is elaborated, the switch that reads each of its bare rows as
+   * the error type: the refusal is the one report, and no body or use of the
+   * member adds a second.
+   */
+  readonly #bareTailHeaders = new Set<Resolved.SymbolId>();
+  #bareTailsInError = false;
+  /**
    * A constraint subject's own implied types, by the subject variable's id
    * (#1123): the given a default body is checked under, which settles every
    * demand of the same constraint on the subject (`#acceptRequirement`).
@@ -8026,14 +8054,45 @@ class Checker {
         // subject is (#520): rigid where a default body is checked against it,
         // fresh at every use.
         const memberTails = this.#declaredTails();
-        const { parameters, result, effect: writtenContract, fail: writtenContractFail } = this.#elaborateHeader(
-          member.parameters.map((parameter) => ({ annotation: parameter.annotation, name: parameter.name })),
-          member.returnAnnotation,
-          member.effect,
-          member.arrowSpan,
-          memberFace,
-          (annotation) => this.#annotationType(annotation, 0, memberTails, typeParameters, impliedTypes),
-        );
+        // A bare `...` in a member header has no body to solve it (#1648): one
+        // report at the header's first, unless item 7's refusal of an exported
+        // constraint's open rows speaks for it (`#checkBoundaryCarriers`).
+        const bareTails = !item.exported && this.#refuseBareMemberTails(member);
+        if (bareTails) this.#bareTailHeaders.add(member.binding.symbol);
+        // The member's own name scope (#1648): the subject, and every other
+        // type variable the header writes, declared for this member alone.
+        const memberTypeParameters = new Map<string, Mono>(typeParameters);
+        const mint = this.#memberOwnMint;
+        const inError = this.#bareTailsInError;
+        this.#memberOwnMint = { constraint: item.name, member: member.binding.name };
+        this.#bareTailsInError = bareTails;
+        let elaborated: {
+          readonly parameters: Mono[];
+          readonly result: Mono;
+          readonly effect: Mono | undefined;
+          readonly fail: Mono | undefined;
+        };
+        try {
+          elaborated = this.#elaborateHeader(
+            member.parameters.map((parameter) => ({ annotation: parameter.annotation, name: parameter.name })),
+            member.returnAnnotation,
+            member.effect,
+            member.arrowSpan,
+            memberFace,
+            (annotation) => this.#annotationType(annotation, 0, memberTails, memberTypeParameters, impliedTypes),
+          );
+        } finally {
+          this.#memberOwnMint = mint;
+          this.#bareTailsInError = inError;
+        }
+        const { parameters, result, effect: writtenContract, fail: writtenContractFail } = elaborated;
+        this.#memberTypeParameters.set(member.binding.symbol, memberTypeParameters);
+        // Quantified, as the subject and the tails are: general at every use,
+        // rigid where a default body is checked against them.
+        const ownVariables = [...memberTypeParameters]
+          .filter(([name]) => !typeParameters.has(name))
+          .flatMap(([, variable]) => variable.kind === "Variable" ? [variable] : []);
+        for (const own of ownVariables) this.#quantified.add(own.id);
         for (const tail of memberTails.values()) this.#quantified.add(tail.id);
         const contractEffect = writtenContract ?? PURE;
         member.parameters.forEach((parameter, index) => {
@@ -8046,7 +8105,9 @@ class Checker {
         // member no call can ever use — Haskell's ambiguity check, at the member.
         // An implied type does not stand in for the subject: it is determined by
         // the subject, never the other way round.
-        if (![...parameters, result].some((type) =>
+        // A header refused for its bare `...` read that row as the error type,
+        // so a subject written only inside it is out of sight (#1648).
+        if (!bareTails && ![...parameters, result].some((type) =>
           this.#collectVariables(type).some(({ id }) => id === subject.id)
         )) {
           this.#diagnostics.add({
@@ -8091,6 +8152,7 @@ class Checker {
             ...contractColours,
             ...contractFailColours,
             ...memberTails.values(),
+            ...ownVariables,
           ],
           type: memberType,
           constraint: item.name,
@@ -11907,6 +11969,7 @@ class Checker {
             level + 1,
             subjectTypes,
             impliedTypes,
+            declaration.name,
           );
           const slots: Variable[] = [];
           const expectedFunction = this.#recolour(contract.type, level + 1, slots) as FunctionMono;
@@ -31822,14 +31885,22 @@ class Checker {
     level: number,
     subjectTypes: ReadonlyMap<string, Mono>,
     impliedTypes: ReadonlyMap<string, Mono>,
+    constraintName: string,
   ): SeatContract {
     const previousSuppression = this.#suppressLinkedArrowReports;
     this.#suppressLinkedArrowReports = true;
+    const previousMint = this.#memberOwnMint;
+    const previousInError = this.#bareTailsInError;
     try {
       const face = this.#openFace(level, member.span, member.binding.name, false, false);
       // The header's tails, one per name and declared, as at the declaration
       // (#520): an honor's body may not close, grow or join them.
       const tails = this.#declaredTails();
+      // The member's own type variables, declared afresh at this seat with no
+      // constraints, rigid in its body (#1648): the body is general in them,
+      // as every use is. `subjectTypes` is this seat's own map.
+      this.#memberOwnMint = { constraint: constraintName, member: member.binding.name };
+      this.#bareTailsInError = this.#bareTailHeaders.has(member.binding.symbol);
       const { parameters, result, effect, fail } = this.#elaborateHeader(
         member.parameters.map((parameter) => ({ annotation: parameter.annotation, name: parameter.name })),
         member.returnAnnotation,
@@ -31859,6 +31930,8 @@ class Checker {
       };
     } finally {
       this.#suppressLinkedArrowReports = previousSuppression;
+      this.#memberOwnMint = previousMint;
+      this.#bareTailsInError = previousInError;
     }
   }
 
@@ -35929,12 +36002,31 @@ class Checker {
         : type.kind === "Variable" && this.#impliedTypeVariables.has(type.id)
         ? { own: type, other: variable }
         : undefined;
+      // A constraint member's own type variable, met in a default or honor
+      // body (#1648): each use of the member chooses it, so the body must work
+      // for every choice, and no annotation of this seat's could say otherwise.
+      const ownSide = impliedSide !== undefined
+        ? undefined
+        : this.#memberOwnVariables.has(variable.id)
+        ? { own: variable, other: type }
+        : type.kind === "Variable" && this.#memberOwnVariables.has(type.id)
+        ? { own: type, other: variable }
+        : undefined;
       if (impliedSide !== undefined) {
         this.#diagnostics.add({
           severity: "error",
           message: `\`${impliedSide.own.rigidName}\` is \`${this.#impliedTypeVariables.get(impliedSide.own.id)}\`'s ` +
             `implied type, which each \`honor\` binds, so a default body cannot make it ` +
             `\`${this.#display(impliedSide.other)}\`; write this member's body in each \`honor\` instead`,
+          primary: span,
+        });
+      } else if (ownSide !== undefined) {
+        const { member } = this.#memberOwnVariables.get(ownSide.own.id)!;
+        this.#diagnostics.add({
+          severity: "error",
+          message: `\`${ownSide.own.rigidName}\` is a type variable of \`${member}\`'s header, but the body ` +
+            `requires \`${this.#display(ownSide.other)}\`; each use of \`${member}\` chooses its own ` +
+            `\`${ownSide.own.rigidName}\`, so the body must work for every \`${ownSide.own.rigidName}\``,
           primary: span,
         });
       } else if (type.kind === "Variable" && type.rigidName !== undefined) {
@@ -37613,6 +37705,20 @@ class Checker {
         message: `\`${variable.rigidName}\` is \`${impliedOwner}\`'s implied type, so a default body knows ` +
           `nothing of it but its name, and this one requires ${requiredMention}; ` +
           `write this member's body in each \`honor\` instead`,
+        primary: requirement.span,
+      });
+      return;
+    }
+    // A member's own type variable is declared by its header with no
+    // constraints, and v1 has no spelling for one (#1648): a body that demands
+    // one of it is refused, at the demand, before evidence is ever sought.
+    const ownOf = this.#memberOwnVariables.get(variable.id);
+    if (ownOf !== undefined) {
+      this.#reportRequirement(variable, {
+        severity: "error",
+        message: `\`${variable.rigidName}\` is a type variable of \`${ownOf.member}\`'s header, which gives it ` +
+          `no constraints, so a body knows nothing of it but its name, and this one requires ${requiredMention}; ` +
+          `a member's own type variable cannot take a constraint in v1`,
         primary: requirement.span,
       });
       return;
@@ -42915,13 +43021,17 @@ class Checker {
         // signature already wrote is found above and returns that variable
         // untouched — it is the binder's, and Functions §8's arms already reach
         // it through the binding's own annotation.
+        // A constraint member's own variable is declared by its header with
+        // no constraints (#1648): v1 has no spelling for one.
+        const ownOf = this.#memberOwnMint;
         const variable = this.#fresh(
           level,
           false,
           annotation.name,
-          undefined,
+          ownOf === undefined ? undefined : [],
           this.#ascribedTypeSpan,
         );
+        if (ownOf !== undefined) this.#memberOwnVariables.set(variable.id, ownOf);
         typeParameters.set(annotation.name, variable);
         if (this.#bindingChain.length > 0) {
           this.#functionDeclared.set(variable, this.#bindingChain.at(-1)?.symbol);
@@ -42995,6 +43105,8 @@ class Checker {
       };
     }
     if (annotation.kind === "Record") {
+      // A refused header's bare row (#1648): its report is made.
+      if (this.#bareTailsInError && annotation.open && annotation.tail === undefined) return WRITTEN_ERROR;
       return {
         kind: "Record",
         fields: new Map(annotation.fields.map((field) => [
@@ -45479,7 +45591,8 @@ class Checker {
           const signature = this.#prune(this.#scheme(member.binding.symbol).type);
           if (signature.kind !== "Function") continue;
           const reportedTails = new Set<Variable>();
-          const refuse = (type: Mono, span: Source.Span): void => {
+          let reportedBare = false;
+          const refuse =(type: Mono, span: Source.Span): void => {
             const found = this.#findCapturedCollection(type);
             // Only where the seat's report is item 7's: a row already in error
             // draws none, and the seat speaks of what else it found.
@@ -45487,9 +45600,15 @@ class Checker {
               ? undefined
               : this.#normalizeRecord(found.open).tail;
             if (tail !== undefined && reportedTails.has(tail)) return;
+            // A header's bare `...` is one mistake however often it is written
+            // (#1648): this report stands for the bare-tail refusal an
+            // unexported header takes, so it is made once per header.
+            const bare = tail !== undefined && tail.tail !== true;
+            if (bare && reportedBare) return;
             const message = this.#capturedRefusalMessage(type, found, undefined, "declaration");
             if (message === undefined) return;
             if (tail !== undefined) reportedTails.add(tail);
+            if (bare) reportedBare = true;
             this.#diagnostics.add({ severity: "error", message, primary: span });
           };
           if (signature.parameters.length === member.parameters.length) {
@@ -45834,6 +45953,114 @@ class Checker {
    * per field or slot however many open rows its type holds: the reader's edit
    * is to that one type.
    */
+  /**
+   * A constraint member header's bare `...` (#1648). A header is a signature
+   * with no body beneath it, and a bare tail is an inference variable only a
+   * body solves: at the declaration it would be one variable shared by every
+   * use, and each honor seat re-reads the header with a fresh one, so an honor
+   * body could read or drop fields no caller knows about. A **named** tail is
+   * declared, general at every use and rigid in every body (#520), which is
+   * what the header means.
+   *
+   * One report per header, at its first `...` in source order, wherever it
+   * sits — a parameter, the result, nested, or carried by a `type` alias. The
+   * repair names each bare tail with a name of its own (two bare tails are two
+   * tails), offered as an edit only where every `...` is written in the header
+   * itself (an alias's is the alias's to change) and stands in a row the body
+   * is handed (`handedOnly` below).
+   *
+   * Returns whether the header was refused, so its rows can be read as the
+   * error type and nothing downstream reports the same mistake again.
+   */
+  #refuseBareMemberTails(member: Resolved.ConstraintMember): boolean {
+    const bare: Resolved.RecordTypeAnnotation[] = [];
+    const taken = new Set<string>();
+    // Whether every bare row is one a body is *handed*: in a parameter, under
+    // no arrow. Named there, it is what the bare row meant to a caller, and
+    // an honor body that only reads the fields the row names is unchanged.
+    // A row the body must *make* — in the result, or one it hands a callback —
+    // has no such reading once named (a body cannot make every extension), so
+    // the repair there is the author's to choose and no edit is offered.
+    let handedOnly = true;
+    const visit = (annotation: Resolved.TypeAnnotation, handed: boolean): void => {
+      if (annotation.kind === "Record" && annotation.open) {
+        if (annotation.tail === undefined) {
+          bare.push(annotation);
+          if (!handed) handedOnly = false;
+        } else {
+          taken.add(annotation.tail);
+        }
+      }
+      if (annotation.kind === "TypeVariable") taken.add(annotation.name);
+      for (const child of annotationChildren(annotation)) visit(child, handed && annotation.kind !== "Function");
+    };
+    member.parameters.forEach(({ annotation }) => {
+      if (annotation !== undefined) visit(annotation, true);
+    });
+    visit(member.returnAnnotation, false);
+    const first = bare[0];
+    if (first === undefined) return false;
+    const nextName = (): string => {
+      for (let round = 0; ; round += 1) {
+        for (const letter of ["q", "r", "s", "t", "u", "v", "w"]) {
+          const name = round === 0 ? letter : `${letter}${round}`;
+          if (!taken.has(name)) {
+            taken.add(name);
+            return name;
+          }
+        }
+      }
+    };
+    const names = bare.map(() => nextName());
+    // Where each `...` stands: the last thing its record writes before `}`.
+    const dots = bare.map((record) => {
+      if (record.throughAlias !== undefined) return undefined;
+      const text = this.#sourceSlice(record.span);
+      if (text === undefined) return undefined;
+      const at = text.lastIndexOf("...");
+      if (at < 0 || !/^\s*,?\s*\}[\s)]*$/u.test(text.slice(at + 3))) return undefined;
+      return record.span.start.offset + at;
+    });
+    const rewritten = (record: Resolved.RecordTypeAnnotation): string | undefined => {
+      let text = this.#sourceSlice(record.span);
+      if (text === undefined) return undefined;
+      const inside = bare
+        .map((each, index) => ({ at: dots[index], name: names[index]! }))
+        .filter(({ at }) => at !== undefined && at >= record.span.start.offset && at < record.span.end.offset)
+        .sort((left, right) => right.at! - left.at!);
+      for (const { at, name } of inside) {
+        const from = at! - record.span.start.offset + 3;
+        text = text.slice(0, from) + name + text.slice(from);
+      }
+      // A record a function type's parameter list wraps is shown without it.
+      while (text.startsWith("(") && text.endsWith(")")) text = text.slice(1, -1).trim();
+      return text;
+    };
+    const shown = first.throughAlias === undefined ? rewritten(first) : undefined;
+    const message = first.throughAlias !== undefined
+      ? `\`...\` in a member header has no body to solve it, and \`${first.throughAlias}\` writes one; ` +
+        `write the record here with its tail named, as \`...${names[0]!}\``
+      : shown === undefined
+      ? `\`...\` in a member header has no body to solve it; name the tail, as \`...${names[0]!}\``
+      : `\`...\` in a member header has no body to solve it; name the tail: \`${shown}\``;
+    const text = this.#sourceText;
+    const edits = text !== undefined && handedOnly && dots.every((at) => at !== undefined)
+      ? (() => {
+          const file = new Source.File(Source.fileId(this.#fileId), this.#modulePath ?? "", text);
+          return dots.map((at, index) => ({ span: file.span(at!, at! + 3), replacement: `...${names[index]!}` }));
+        })()
+      : undefined;
+    this.#diagnostics.add({
+      severity: "error",
+      message,
+      primary: first.span,
+      ...(edits === undefined
+        ? {}
+        : { fixes: [{ message: bare.length === 1 ? "name the tail" : "name each tail", edits }] }),
+    });
+    return true;
+  }
+
   #rejectOpenRowsInDeclarations(module: Resolved.Module): void {
     for (const item of module.items) {
       if (item.kind === "RecordDeclaration") {
@@ -47073,7 +47300,9 @@ class Checker {
               member.returnAnnotation,
               0,
               new Map(),
-              new Map([[item.subject, subject]]),
+              // The member's own scope, copied: its own variables are the
+              // scheme's, never fresh ones (#1648).
+              new Map(this.#memberTypeParameters.get(member.binding.symbol) ?? [[item.subject, subject]]),
               this.#constraintImpliedTypes.get(item),
             )
           )),

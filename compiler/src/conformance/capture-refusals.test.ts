@@ -1017,9 +1017,12 @@ describe("item 7 — an open structural record at a declaration or the release s
       "let widest(r: {n: Int, ...}): Int = r.n\n" +
         "export let go(): Int = widest({ n = 1, m = 2 })\n",
     ],
+    // A member header names its tails (#1648): a bare `...` there is refused
+    // for having no body to solve it, a question of its own, wherever the
+    // constraint stands.
     [
       "an unexported constraint's member",
-      "constraint Rowy<a> =\n    rows(self: a, x: {n: Int, ...}) -> Int\nexport let go(): Int = 1\n",
+      "constraint Rowy<a> =\n    rows(self: a, x: {n: Int, ...q}) -> Int\nexport let go(): Int = 1\n",
     ],
   ])("%s keeps its open row", (_what, source) => {
     expect(diagnose(source)).toEqual([]);
