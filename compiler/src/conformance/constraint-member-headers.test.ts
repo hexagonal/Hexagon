@@ -32,9 +32,17 @@ import { typeScriptErrors } from "../support/typescript-check.js";
 const BARE = (record: string): string =>
   `\`...\` in a member header has no body to solve it; name the tail: \`${record}\``;
 
-const SHARED = (header: string): string =>
-  "`...` in a member header has no body to solve it; name the tail, and write the same name " +
+const SHARED = (header: string, each = false): string =>
+  `\`...\` in a member header has no body to solve it; name ${each ? "each" : "the"} tail, and write the same name ` +
   `where the result keeps the parameter's fields: \`${header}\``;
+
+const PASSES = (header: string): string =>
+  "`...` in a member header has no body to solve it; write the parameter's tail where the body " +
+  `passes the parameter's record on: \`${header}\``;
+
+const NAMED_CLOSED = (header: string, each = false): string =>
+  `\`...\` in a member header has no body to solve it; name ${each ? "each" : "the"} tail, and a record ` +
+  `the body builds has exactly the fields it writes, so write them in full: \`${header}\``;
 
 const CLOSE = (record: string): string =>
   "`...` in a member header has no body to solve it; a record the body builds has exactly the " +
@@ -51,6 +59,11 @@ const DEMAND = (variable: string, member: string, constraint: string): string =>
   `\`${variable}\` is a type variable of \`${member}\`'s header, which gives it no constraints, ` +
   `so a body knows nothing of it but its name, and this one requires \`${constraint}\`; ` +
   "a member's own type variable cannot take a constraint in v1";
+
+const DIFFERENT = (variable: string, member: string, whose: string): string =>
+  `\`${variable}\` of \`${member}\`'s header and ${whose} are different type variables, but the body ` +
+  `requires them to be the same; each use of \`${member}\` chooses the header's \`${variable}\`, so the body ` +
+  "must work for every one";
 
 const FIXED = (variable: string, member: string, type: string): string =>
   `\`${variable}\` is a type variable of \`${member}\`'s header, but the body requires \`${type}\`; ` +
@@ -113,7 +126,10 @@ describe("#1648 a bare `...` in a member header is refused", () => {
       "export let out: Int = m(one, {n = 1, k = {j = 2, y = 0}}, {p = 3})\n" +
       "export let more: Int = m(one, {n = 1, k = {j = 1}, z = True}, {p = 1, w = \"s\"})\n";
     const { diagnostics } = compileMain(source);
-    expect(diagnostics.map(({ message }) => message)).toEqual([BARE("{n: Int, k: {j: Int, ...r}, ...q}")]);
+    expect(diagnostics.map(({ message }) => message)).toEqual([
+      "`...` in a member header has no body to solve it; name each tail: " +
+        "`m(x: a, r: {n: Int, k: {j: Int, ...r}, ...q}, s: {p: Int, ...s}) -> Int`",
+    ]);
     const fixed = repaired(source, diagnostics[0]!);
     expect(fixed).toContain("m(x: a, r: {n: Int, k: {j: Int, ...r}, ...q}, s: {p: Int, ...s}) -> Int\n");
     expect(await runMain(fixed)).toMatchObject({ out: 7, more: 4 });
@@ -156,24 +172,26 @@ describe("#1648 a bare `...` in a member header is refused", () => {
         "export let out: Int = m(one, {n = 1, z = 5}).z + m(one, {n = 1, z = 5}).n\n" +
         "export let more: String = m(one, {n = 2, w = \"s\"}).w\n";
       const { diagnostics } = compileMain(source);
-      expect(diagnostics.map(({ message }) => message)).toEqual([SHARED("m(x: a, r: {n: Int, ...p}) -> {n: Int, ...p}")]);
+      expect(diagnostics.map(({ message }) => message)).toEqual([
+        "`...` in a member header has no body to solve it; write the parameter's tail where the result keeps " +
+          "the parameter's fields: `m(x: a, r: {n: Int, ...p}) -> {n: Int, ...p}`",
+      ]);
       expect(await runMain(repaired(source, diagnostics[0]!))).toMatchObject({ out: 7, more: "s" });
     });
 
-    test("two parameter tails: the advice names the first, and no edit chooses", async () => {
+    test("two parameter tails: the result keeps the one whose fields it writes, and the edit says so", async () => {
       const source = "module Main\nconstraint C<a> =\n" +
-        "    m(x: a, r: {n: Int, ...}, s: {p: Int, ...}) -> {n: Int, ...}\n";
-      const { diagnostics } = compileMain(source);
-      const header = "m(x: a, r: {n: Int, ...q}, s: {p: Int, ...r}) -> {n: Int, ...q}";
-      expect(diagnostics.map(({ message }) => message)).toEqual([SHARED(header)]);
-      expect(diagnostics[0]!.fixes).toBeUndefined();
-      expect(await runMain(
-        "module Main\nconstraint C<a> =\n    " + header + "\n" +
+        "    m(x: a, r: {n: Int, ...}, s: {p: Int, ...}) -> {n: Int, ...}\n" +
         "honor C<Int> =\n    m(x, r, s) = r\n" +
         "let one: Int = 1\n" +
         "export let out: Int = m(one, {n = 1, z = 5}, {p = 1}).z\n" +
-        "export let more: Bool = m(one, {n = 2, w = True}, {p = 1, y = 0}).w\n",
-      )).toMatchObject({ out: 5, more: true });
+        "export let more: Bool = m(one, {n = 2, w = True}, {p = 1, y = 0}).w\n";
+      const { diagnostics } = compileMain(source);
+      const header = "m(x: a, r: {n: Int, ...q}, s: {p: Int, ...r}) -> {n: Int, ...q}";
+      expect(diagnostics.map(({ message }) => message)).toEqual([SHARED(header, true)]);
+      const fixed = repaired(source, diagnostics[0]!);
+      expect(fixed).toContain(`    ${header}\n`);
+      expect(await runMain(fixed)).toMatchObject({ out: 5, more: true });
     });
 
     test("in the result with no parameter tail: the record closes", async () => {
@@ -202,6 +220,134 @@ describe("#1648 a bare `...` in a member header is refused", () => {
         "export let out: Int = m(one, (r) => r.n + 1)\n",
       )).toMatchObject({ out: 2 });
     });
+  });
+
+  // Which way each record travels decides the advice: a record the caller
+  // makes is handed to the body (a parameter's, one a callback returns, the
+  // argument of a function the member returns); a record the body makes is
+  // built (the result's, the argument it passes a callback). Each piece of
+  // advice is followed literally, and an honor for the advised header runs.
+  describe("advice by the way each record travels", () => {
+    test.each([
+      [
+        "a built result with other fields closes",
+        "m(x: a, r: {n: Int, ...}) -> {k: Int, ...}",
+        NAMED_CLOSED("m(x: a, r: {n: Int, ...q}) -> {k: Int}"),
+        "m(x: a, r: {n: Int, ...q}) -> {k: Int}",
+        "m(x, r) = {k = r.n + x}",
+        "m(one, {n = 1, z = 2}).k + m(one, {n = 2}).k",
+        5,
+      ],
+      [
+        "a built result with more fields closes",
+        "m(x: a, r: {n: Int, ...}) -> {n: Int, z: Int, ...}",
+        NAMED_CLOSED("m(x: a, r: {n: Int, ...q}) -> {n: Int, z: Int}"),
+        "m(x: a, r: {n: Int, ...q}) -> {n: Int, z: Int}",
+        "m(x, r) = {n = r.n, z = x}",
+        "m(one, {n = 1, w = 2}).z + m(one, {n = 2}).n",
+        3,
+      ],
+      [
+        "a built result with fewer fields closes",
+        "m(x: a, r: {n: Int, k: Int, ...}) -> {n: Int, ...}",
+        NAMED_CLOSED("m(x: a, r: {n: Int, k: Int, ...q}) -> {n: Int}"),
+        "m(x: a, r: {n: Int, k: Int, ...q}) -> {n: Int}",
+        "m(x, r) = {n = r.n + r.k}",
+        "m(one, {n = 1, k = 2}).n + m(one, {n = 1, k = 1, s = \"s\"}).n",
+        5,
+      ],
+      [
+        "a built result changing a field's type closes",
+        "m(x: a, r: {n: Int, ...}) -> {n: String, ...}",
+        NAMED_CLOSED("m(x: a, r: {n: Int, ...q}) -> {n: String}"),
+        "m(x: a, r: {n: Int, ...q}) -> {n: String}",
+        "m(x, r) = {n = show(r.n)}",
+        "String.length(m(one, {n = 12}).n ++ m(one, {n = 3, z = True}).n)",
+        3,
+      ],
+      [
+        "a built result nesting a bare row closes, the nested row with it",
+        "m(x: a, r: {n: Int, ...}) -> {n: Int, k: {j: Int, ...}, ...}",
+        NAMED_CLOSED("m(x: a, r: {n: Int, ...q}) -> {n: Int, k: {j: Int}}"),
+        "m(x: a, r: {n: Int, ...q}) -> {n: Int, k: {j: Int}}",
+        "m(x, r) = {n = r.n, k = {j = x}}",
+        "m(one, {n = 1, z = 0}).k.j + m(one, {n = 2}).n",
+        3,
+      ],
+      [
+        "two parameters writing the result's fields: neither is chosen, so it closes",
+        "m(x: a, r: {n: Int, ...}, s: {n: Int, ...}) -> {n: Int, ...}",
+        NAMED_CLOSED("m(x: a, r: {n: Int, ...q}, s: {n: Int, ...r}) -> {n: Int}", true),
+        "m(x: a, r: {n: Int, ...q}, s: {n: Int, ...r}) -> {n: Int}",
+        "m(x, r, s) = {n = r.n + s.n}",
+        "m(one, {n = 1, z = 0}, {n = 2}).n",
+        3,
+      ],
+    ])("%s", async (_what, header, message, advised, honor, use, out) => {
+      const { diagnostics } = compileMain(`module Main\nconstraint C<a> =\n    ${header}\n`);
+      expect(diagnostics.map(({ message: text }) => text)).toEqual([message]);
+      expect(diagnostics[0]!.fixes).toBeUndefined();
+      expect(await runMain(
+        `module Main\nconstraint C<a> =\n    ${advised}\nhonor C<Int> =\n    ${honor}\n` +
+        `let one: Int = 1\nexport let out: Int = ${use}\n`,
+      )).toMatchObject({ out });
+    });
+
+    test.each([
+      [
+        "a record a callback returns is handed",
+        "k(x: a, f: () -> {n: Int, ...}) -> Int",
+        BARE("{n: Int, ...q}"),
+        "k(x: a, f: () -> {n: Int, ...q}) -> Int",
+        "k(x, f) = f().n + x",
+        "k(one, () => {n = 1, z = 2}) + k(one, () => {n = 2, s = \"s\"})",
+        5,
+      ],
+      [
+        "the argument of a returned function is handed",
+        "m(x: a) -> ({n: Int, ...}) -> Int",
+        BARE("{n: Int, ...q}"),
+        "m(x: a) -> ({n: Int, ...q}) -> Int",
+        "m(x) = (r) => r.n + x",
+        "m(one)({n = 1, z = 2}) + m(one)({n = 2, s = \"t\"})",
+        5,
+      ],
+      [
+        "a callback's argument keeps the parameter's tail it passes on",
+        "j(x: a, r: {n: Int, ...q}, f: ({n: Int, ...}) -> Int) -> Int",
+        PASSES("j(x: a, r: {n: Int, ...q}, f: ({n: Int, ...q}) -> Int) -> Int"),
+        "j(x: a, r: {n: Int, ...q}, f: ({n: Int, ...q}) -> Int) -> Int",
+        "j(x, r, f) = f(r) + x",
+        "j(one, {n = 1, z = 2}, (s) => s.n + s.z) + j(one, {n = 1, w = 5}, (s) => s.w)",
+        10,
+      ],
+      [
+        "a returned function's argument is its own tail, not the parameter's",
+        "m(x: a, r: {p: Int, ...}) -> ({n: Int, ...}) -> Int",
+        "`...` in a member header has no body to solve it; name each tail: " +
+          "`m(x: a, r: {p: Int, ...q}) -> ({n: Int, ...r}) -> Int`",
+        "m(x: a, r: {p: Int, ...q}) -> ({n: Int, ...r}) -> Int",
+        "m(x, r) = (s) => s.n + r.p",
+        "m(one, {p = 1, z = 0})({n = 2, w = \"w\"})",
+        3,
+      ],
+    ])("%s: the edit writes the advice", async (_what, header, message, advised, honor, use, out) => {
+      const source = `module Main\nconstraint C<a> =\n    ${header}\nhonor C<Int> =\n    ${honor}\n` +
+        `let one: Int = 1\nexport let out: Int = ${use}\n`;
+      const { diagnostics } = compileMain(source);
+      expect(diagnostics.map(({ message: text }) => text)).toEqual([message]);
+      const fixed = repaired(source, diagnostics[0]!);
+      expect(fixed).toContain(`    ${advised}\n`);
+      expect(await runMain(fixed)).toMatchObject({ out });
+    });
+  });
+
+  test("an unmentioned subject is reported beside the bare tail, in one round", () => {
+    expect(projectDiagnostics("module Main\nconstraint C<a> =\n    m(r: {n: Int, ...}) -> Int\n")).toEqual([
+      "the member `m` does not mention `C`'s subject `a`, so no call can determine which `C` instance " +
+        "it uses; use `a` in its parameters or its result",
+      BARE("{n: Int, ...q}"),
+    ]);
   });
 
   test("two members: one report each, and the default body under one adds none", () => {
@@ -375,7 +521,11 @@ describe("#1648 a member's own type variable", () => {
       "module Main\n" +
       "constraint C<a> =\n" +
       "    m(x: a, y: b) -> b\n" +
-      "    k(x: a, n: Int, y: b) -> b = if n == 0 then m(x, y) else k(x, n - 1, y)\n" +
+      "    k(x: a, n: Int, y: b) -> b =\n" +
+      "        if n == 0 then m(x, y)\n" +
+      "        else\n" +
+      "            let s: String = k(x, n - 1, \"z\")\n" +
+      "            k(x, 0, y)\n" +
       "honor C<Int> =\n" +
       "    m(x, y) = y\n" +
       "let one: Int = 1\n" +
@@ -474,8 +624,8 @@ describe("#1648 a member's own type variable", () => {
     test.each([
       ["an honor body fixes it", "    m(x: a, y: b) -> b\nhonor C<Int> =\n    m(x, y) = \"s\"\n", FIXED("b", "m", "String")],
       ["an honor body returns the subject", "    m(x: a, y: b) -> b\nhonor C<Int> =\n    m(x, y) = x\n", FIXED("b", "m", "Int")],
-      ["a default body fixes it", "    m(x: a, y: b) -> b = x\n", FIXED("b", "m", "a")],
-      ["a default body returns another of its own", "    k(x: a, y: b, z: c) -> b = z\n", FIXED("b", "k", "c")],
+      ["a default body fixes it", "    m(x: a, y: b) -> b = x\n", DIFFERENT("b", "m", "the subject `a`")],
+      ["a default body returns another of its own", "    k(x: a, y: b, z: c) -> b = z\n", DIFFERENT("b", "k", "`c` of `k`'s header")],
       ["an honor body demands `Num`", "    m(x: a, y: b) -> b\nhonor C<Int> =\n    m(x, y) = y + 1\n", DEMAND("b", "m", "Num")],
       ["an honor body demands `Show`", "    m(x: a, y: b) -> String\nhonor C<Int> =\n    m(x, y) = show(y)\n", DEMAND("b", "m", "Show")],
       ["a default body demands `Show`", "    m(x: a, y: b) -> String = show(y)\n", DEMAND("b", "m", "Show")],
@@ -485,6 +635,19 @@ describe("#1648 a member's own type variable", () => {
       // A use besides, so the honor's dictionary would be emitted were the
       // module accepted: the refusal is the checker's, never an emitter crash.
       expect(projectDiagnostics(C + body + "let one: Int = 1\nexport let out: Int = one\n")).toEqual([message]);
+    });
+
+    test("the honor's binder spelled like the header's variable is a different variable", () => {
+      expect(projectDiagnostics(
+        "module Main\nrecord Box(t) = {v: t}\nconstraint C<a> =\n    m(x: a, y: t) -> t\n" +
+        "honor<t> C<Box(t)> =\n    m(x, y) = x.v\n",
+      )).toEqual([DIFFERENT("t", "m", "the honor's `t`")]);
+    });
+
+    test("an honor annotation spelled like the header's variable is a different variable", () => {
+      expect(projectDiagnostics(
+        "module Main\nconstraint C<a> =\n    m(x: a, y: b) -> b\nhonor C<Int> =\n    m(x: Int, y: b) = y\n",
+      )).toEqual([DIFFERENT("b", "m", "the annotation's `b`")]);
     });
 
     test("a binder list after the member's name: one report, and the edit removes it", async () => {
