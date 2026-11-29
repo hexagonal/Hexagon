@@ -197,11 +197,12 @@ even when the Hexagon instance inherited `notEquals`:
 
 ```ts
 declare const eqDictionaryBrand: unique symbol;
-
-export interface Dictionary<a> {
-  readonly [eqDictionaryBrand]: a;
-  readonly equals: (left: a, right: a) => boolean;
-  readonly notEquals: (left: a, right: a) => boolean;
+export declare namespace Eq {
+  interface Dictionary<a> {
+    readonly [eqDictionaryBrand]: a;
+    readonly equals: (left: a, right: a) => boolean;
+    readonly notEquals: (left: a, right: a) => boolean;
+  }
 }
 ```
 

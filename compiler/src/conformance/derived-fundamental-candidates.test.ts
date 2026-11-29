@@ -198,12 +198,15 @@ describe("a user module plans from the program's table, a prelude module from it
     // its seat, and a consumer recomputes them from the same seat, never from
     // the table (the rows below). `Ordering.hex` and `Ord.hex` are emitted
     // because `Vector.hex`'s sorts import them, and `Num.hex` because the
-    // collections' `sum` and `product` do. (`Iterable.hex` is absent
-    // because this program no longer reaches it: a `toSeq` at a collection
-    // imports the companion's member since #1141.)
+    // collections' `sum` and `product` do. `Eq.hex` is emitted because the
+    // declaration files of `Ord.hex` and `Hash.hex` import its dictionary
+    // interface for their base slot (FFI Part 9 §7.1, #886). (`Iterable.hex`
+    // is absent because this program no longer reaches it: a `toSeq` at a
+    // collection imports the companion's member since #1141.)
     expect(shortfalls.map(({ path }) => path)).toEqual([
       "/Hex/Num.hex",
       "/Hex/Pow.hex",
+      "/Hex/Eq.hex",
       "/Hex/Hash.hex",
       "/Hex/Ordering.hex",
       "/Hex/Ord.hex",

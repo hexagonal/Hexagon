@@ -181,9 +181,11 @@ describe("the import surface", () => {
     // written with it: `Ordering.hex` and `Ord.hex` for its sorts and extremes,
     // `Num.hex` for its totals, and `Nat.hex`, `Float.hex` and `BigInt.hex`,
     // whose `Ord` and `Num` dictionaries those functions' editions take
-    // (`collection-combinators.md` §12, §13).
+    // (`collection-combinators.md` §12, §13). `Eq.hex` is a `.d.ts` edge of
+    // `Ord.hex`'s, whose dictionary interface names `Eq.Dictionary<a>` for its
+    // base slot (FFI Part 9 §7.1, #886).
     expect(emittedPaths(files)).toEqual([
-      "/Hex/Num.hex", "/Hex/Pow.hex", "/Hex/Ordering.hex", "/Hex/Ord.hex", "/Hex/Sign.hex",
+      "/Hex/Num.hex", "/Hex/Pow.hex", "/Hex/Eq.hex", "/Hex/Ordering.hex", "/Hex/Ord.hex", "/Hex/Sign.hex",
       "/Hex/Integral.hex", "/Hex/Int.hex", "/Hex/Nat.hex", "/Hex/Float.hex", "/Hex/BigInt.hex",
       "/Hex/Result.hex", "/Hex/Seq.hex", "/Hex/Option.hex", "/Hex/Runtime/VectorTrie.hex", "/Hex/Vector.hex",
       "/main.hex",

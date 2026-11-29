@@ -100,17 +100,18 @@ describe("importing a constraint brings its module, and members reach through it
 
     // Scoped to what §6.5 claims, which is narrower than it first read: the
     // forwarder and default-helper ESM exports are plumbing with no face of
-    // their own. The *public* face of an exported constraint is FFI Part 9's
-    // public-evidence closure, owned there and neither added to nor subtracted
-    // from here — so this must not be read as "an exported constraint never
-    // reaches a `.d.ts`". In particular `/labels.hex` is NOT asserted free of
-    // the member's name: `Label` is public and `Label<Int>` satisfies Part 9
-    // §5's closure, so the owed (unbuilt) surface there — `Label.Dictionary`,
-    // the `Label<Int>` handle — would lawfully carry it.
+    // their own. The *public* face of an exported constraint is FFI Part 9's,
+    // owned there and neither added to nor subtracted from here — so this must
+    // not be read as "an exported constraint never reaches a `.d.ts`". Since
+    // #886 `/labels.hex` carries `Label.Dictionary<a>`, the member's name with
+    // it (Part 9 §2; `dictionary-interface.test.ts`); the `Label<Int>` handle
+    // §5's closure owes is not built yet.
     for (const text of [labels.declarations.text, main.declarations.text]) {
       expect(text).not.toContain("__label");
       expect(text).not.toContain("__default");
     }
+    expect(labels.declarations.text).toContain("export declare namespace Label {");
+    expect(labels.declarations.text).toContain("    readonly label: (subject: a) => string;");
     // `/main.hex` declares only the private `Room`, so Part 9's closure fires
     // for nothing here: neither the member name nor the constraint may appear.
     // The constraint name binds in neither namespace a face is built from, so

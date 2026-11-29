@@ -262,8 +262,9 @@ export const EXPORTS_NOTHING_NOTE = "This module exports nothing, so its `.d.ts`
 
 /**
  * The `.d.ts` pane's note for a module that exports, but whose exports publish
- * no TypeScript declaration — a constraint, or an export of Zero-Cost
- * Fundamental Exports §3.4 — so its file is the bare module marker.
+ * no TypeScript declaration — a constraint that publishes no dictionary
+ * interface (one declaring an implied type, FFI Part 9 §2), or an export of
+ * Zero-Cost Fundamental Exports §3.4 — so its file is the bare module marker.
  */
 export const EXPORTS_UNDECLARED_NOTE =
   "This module's exports have no TypeScript declarations, so its `.d.ts` is empty.";
