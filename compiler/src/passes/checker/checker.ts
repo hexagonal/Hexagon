@@ -46837,15 +46837,23 @@ class Checker {
    * (whose kind is whatever the defining module gave it). Constructors are the
    * pre-existing row and stay.
    *
+   * A constraint member is on the list (#1648): Constraints §2.2 makes it an
+   * ordinary module-scope term, and a member is always a function header
+   * (Constraints §2), so a reference to one computes nothing and allocates
+   * nothing — it names the member's forwarder. `let f = m` therefore
+   * generalizes exactly as `let twice = double` does, in the subject and in the
+   * member's named tails and own type variables, and is emitted as the bare
+   * forwarder whose evidence suffix each use appends (Constraints §6.1's
+   * bare-alias case). The evidence-seat rule still pins a member held in a
+   * record or a tuple, and a constraint with an implied type still constrains
+   * no variable (Collections Part 2 §7.2.1).
+   *
    * Excluded, each for its own reason:
    * - `var`, because a read is a state observation, not a value (closure doc
    *   §2.3). Levels would protect the typing anyway; this is doctrine hygiene.
    * - `extern`, because the ruling's list does not name it. Nothing observable
    *   rides on the choice: FFI Part 4 §12.4 makes every extern monomorphic in
    *   v1, so an extern reference has no variable for either rule to quantify.
-   * - `constraint-member`, because whether a bare unapplied member is a legal
-   *   term at all belongs to Constraints §2.2; the ruling neither opens nor
-   *   closes that door (closure doc §2.5), so the status quo stands.
    */
   #isImmutableTermReference(symbol: Resolved.SymbolId): boolean {
     switch (this.#symbolKinds.get(symbol)) {
@@ -46855,6 +46863,7 @@ class Checker {
       case "pattern":
       case "constructor":
       case "record-constructor":
+      case "constraint-member":
         return true;
       default:
         // A symbol the map does not hold is not a term this module can name;

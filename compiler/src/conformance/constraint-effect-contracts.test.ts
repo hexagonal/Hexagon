@@ -585,11 +585,18 @@ describe("Effects §13.3: an instance's own colour, and the calls that follow it
     const generic = "let g<a: R>(x: a): String = read!(x)\n" + 'let u(): String = g!(P({ name = "p" }))\n';
     expect(messages(IO + R + generic + PURE_P + tag + show)).toEqual([BELOW("R<P>")]);
     expect(messages(IO + R + PURE_P + tag + show + generic)).toEqual([]);
+    // A bare member reference is a value (#1648): `let r = read` generalizes
+    // and uses no instance, so the use stands at `r`'s call, where the
+    // evidence is handed over, and is below the honor exactly where that call
+    // is.
+    expect(messages(IO + R + "let r = read\n" + 'let u(x: P): String = r!(x)\n' + PURE_P)).toEqual([BELOW("R<P>")]);
+    expect(messages(IO + R + "let r = read\n" + PURE_P + 'let u(x: P): String = r!(x)\n')).toEqual([]);
+    expect(messages(IO + R + PURE_P + "let r = read\n" + 'let u(x: P): String = r!(x)\n')).toEqual([]);
     // A binding pinned by its first use: the use stands where it is written,
     // at the reference, even where a later line decides the instance.
-    expect(messages(IO + R + "let r = read\n" + 'let u(x: P): String = r!(x)\n' + PURE_P)).toEqual([BELOW("R<P>")]);
-    expect(messages(IO + R + "let r = read\n" + PURE_P + 'let u(x: P): String = r!(x)\n')).toEqual([BELOW("R<P>")]);
-    expect(messages(IO + R + PURE_P + "let r = read\n" + 'let u(x: P): String = r!(x)\n')).toEqual([]);
+    expect(messages(IO + R + "let r = { f = read }\n" + PURE_P + 'let u(x: P): String = r.f!(x)\n'))
+      .toEqual([BELOW("R<P>")]);
+    expect(messages(IO + R + PURE_P + "let r = { f = read }\n" + 'let u(x: P): String = r.f!(x)\n')).toEqual([]);
   });
 
   test("a callback whose body binds names is decided where the outer call ends (review r1)", () => {

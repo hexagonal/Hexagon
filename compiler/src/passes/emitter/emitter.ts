@@ -11156,13 +11156,27 @@ class JavaScriptEmitter {
    * resolver bound — the same discipline #263 applied to companion candidates.
    *
    * The names are deduplicated per specifier because a module may reach one
-   * constraint by two routes (a named import beside a module import), and two
-   * `import` statements binding the same identifier is a `SyntaxError` at load,
-   * after a clean compile.
+   * constraint by two routes (a named import beside a module import, or two
+   * module imports of one module under two aliases, `import Lib` and `import
+   * Lib as L`), and two `import` statements binding the same identifier is a
+   * `SyntaxError` at load, after a clean compile. Each route is its own import
+   * item, so the set spans the items, keyed by specifier: a binding a sibling
+   * item already wrote is not written again.
    */
   #constraintMemberImports(): readonly string[] {
+    const written = new Map<string, Set<string>>();
     return this.#constraintImports.flatMap((item) => {
+      let seen = written.get(item.specifier);
+      if (seen === undefined) {
+        seen = new Set();
+        written.set(item.specifier, seen);
+      }
       const names = new Set<string>();
+      const add = (binding: string): void => {
+        if (seen.has(binding)) return;
+        seen.add(binding);
+        names.add(binding);
+      };
       {
         for (const { imported, symbol, constraintMember } of item.form.names) {
           if (constraintMember !== true || symbol === undefined) continue;
@@ -11170,7 +11184,7 @@ class JavaScriptEmitter {
           const local = this.#internalEditionImports.get(symbol) ??
             this.#importedLocal(symbol, imported, true);
           const source = this.#importedInternalName(imported, item);
-          names.add(source === local ? source : `${source} as ${local}`);
+          add(source === local ? source : `${source} as ${local}`);
         }
       }
       for (const { declaration } of item.constraints) {
@@ -11178,7 +11192,7 @@ class JavaScriptEmitter {
           if (!this.#usedDefaultHelpers.has(member.binding.symbol)) continue;
           const source = defaultHelperName(member.binding.name);
           const local = this.#defaultHelperLocal(member.binding.symbol, member.binding.name);
-          names.add(source === local ? source : `${source} as ${local}`);
+          add(source === local ? source : `${source} as ${local}`);
         }
       }
       if (names.size === 0) return [];
