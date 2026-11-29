@@ -498,7 +498,7 @@ describe("a type the file spells `Dictionary` is not the interface (#886 review)
   });
 });
 
-describe("a constraint over a base that publishes no interface publishes none (interim)", () => {
+describe("a constraint over a base that publishes no interface publishes none", () => {
   test("a private base, and a base over a private base", async () => {
     const compiled = project([main([
       "constraint Hidden<a> =",

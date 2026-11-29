@@ -13833,9 +13833,9 @@ type SourceEntry = ItemEntry | CommentEntry;
  * ask for such a constraint's evidence in v1 (#886, D3). A base that publishes
  * no interface — unexported, implied-typed, or itself over such a base — would
  * leave its slot with no nameable type, so the extending constraint publishes
- * none either, silently. That is an interim rule: whether an exported
- * constraint over a private base is refused or published some other way is a
- * language decision not yet made.
+ * none either, silently. An exported constraint over a private base is the
+ * sealing idiom (Modules §4.3): lawful, and with nothing to publish, as an
+ * exported function with a private bound has no generic face.
  *
  * A base declared elsewhere is read from `nominalHomes`, which records an
  * exported constraint without implied types with its own bases' identities;
