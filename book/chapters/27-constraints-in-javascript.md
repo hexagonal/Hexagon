@@ -307,7 +307,9 @@ constraint no fundamental type honors, when JavaScript cannot obtain a dictionar
 a public user type either; or a function with several constrained types when
 JavaScript cannot obtain a complete set of dictionaries for any combination of types.
 The export remains usable by other Hexagon modules. Generated
-documentation and build reports identify the missing JavaScript surface.
+documentation and build reports identify the missing JavaScript surface: the Playground
+shows a note naming such exports beside the generated code, though the command-line
+build does not print one.
 
 ## Generated names are public API
 
@@ -331,7 +333,8 @@ Dictionary names are generated too. `honor Area<Int>` beside
 function, so the compiler asks you to rename `area`. Two dictionaries of one module
 that would share a name are the one exception: a module that honors a constraint for
 two imported types both called `Box` may have no name it could change, so Hexagon
-publishes neither dictionary and lists both in the build report instead.
+publishes neither dictionary. The Playground lists both instead, beside its note about
+exports with no JavaScript entry point; the command-line build does not print the list.
 
 Renaming the source function renames every generated function, and renaming a
 constraint or a type renames its dictionaries. Constraining a second type variable
