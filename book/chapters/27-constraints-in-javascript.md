@@ -12,13 +12,13 @@ For example, ignoring its private compiler brand, a generated `Eq<Customer>`
 dictionary has the general shape:
 
 ```js
-const customerEq = Object.freeze({
+const eqCustomer = Object.freeze({
   equals: (left, right) => left.id === right.id,
-  notEquals: (left, right) => !customerEq.equals(left, right),
+  notEquals: (left, right) => !eqCustomer.equals(left, right),
 });
 ```
 
-A generic function can receive this object and call `customerEq.equals(...)`. There is
+A generic function can receive this object and call `eqCustomer.equals(...)`. There is
 no runtime search, prototype lookup, or hidden class hierarchy. It is a JavaScript
 object containing functions. **Dictionary** describes the object's job; it is not a
 special kind of JavaScript object. Hexagon generates these dictionaries from lawful
@@ -112,7 +112,7 @@ export let combine<a: Show, b: Eq>(x: a, y: b): String = ...
 ```
 
 ```ts
-combine(3, "x", Show.int, Eq.string);
+combine(3, "x", showInt, eqString);
 ```
 
 Hexagon code still calls `combine` without dictionaries. When a Hexagon call uses
@@ -149,7 +149,7 @@ export function plus(left, right, num) {
 A public `Rat` type with a public `Num<Rat>` dictionary can call it like this:
 
 ```ts
-plus(half, third, Rat.num);
+plus(half, third, numRat);
 ```
 
 The generic function appears only when JavaScript could call it with dictionaries it
@@ -165,11 +165,11 @@ export let shift<a: Bitwise, n: Integral>(x: a, by: n): a = ...
 ```
 
 ```ts
-shift(1, 2, Bitwise.int, Integral.int);
+shift(1, 2, bitwiseInt, integralInt);
 ```
 
 A one-type function's generic function, once it appears, accepts fundamental
-dictionaries too: `plus(1, 2, Num.int)` works, though `plusInt(1, 2)` is the direct
+dictionaries too: `plus(1, 2, numInt)` works, though `plusInt(1, 2)` is the direct
 route. If the necessary dictionaries are private, exporting the function would give
 JavaScript callers an unusable entry point, so the generic function is omitted.
 
@@ -208,50 +208,47 @@ export declare namespace Eq {
 
 The private TypeScript brand prevents an unrelated object with coincidentally similar
 fields from being accepted accidentally. Ordinary calls remain trusted boundary calls;
-Hexagon does not deeply inspect every dictionary object at runtime. Compiler-produced
-dictionaries should be frozen where practical.
+Hexagon does not deeply inspect every dictionary object at runtime. The dictionaries
+Hexagon publishes are frozen: TypeScript refuses an assignment to one of their
+operations, and at runtime the assignment throws a `TypeError`.
 
 ## Dictionaries have predictable homes
 
-Fundamental dictionaries live with the constraint:
+Each public dictionary is exported from the module where its instance is written. Its
+name joins the instance's two parts: the constraint's name with a lowercase first
+letter, then the type's name.
 
 ```ts
-Num.nat
-Num.int
-Num.float
-Num.bigInt
-Signed.int
-Signed.float
-Signed.bigInt
-Frac.float
-Eq.string
-Show.bool
+import { numInt, signedInt, eqInt } from "./Hex/Int.js";
+import { numRat, signedRat, fracRat } from "./Hex/Rat.js";
+import { showString } from "./Hex/String.js";
 ```
 
-A public user-type dictionary lives with that type under the lowercase constraint
-name:
+`Num<Int>` is written in Hexagon's `Int` module, so `numInt` comes from `Hex/Int.js`.
+Your own types work the same way. A module that declares
+`export record Customer derives (Eq, Show)` also exports `eqCustomer` and
+`showCustomer`. A module that only uses an instance written elsewhere does not export
+it again.
+
+These are ordinary named ESM exports, not properties installed on a `Rat` or `Num`
+object, so your editor can offer `numInt` and `numRat` as soon as you type `num`. To
+write a dictionary type yourself, import the constraint's name as a type from the
+constraint's module:
 
 ```ts
-Rat.num
-Rat.signed
-Rat.frac
-Customer.eq
-Customer.show
+import type { Num } from "./Hex/Num.js";
 ```
-
-These are ordinary ESM exports from companion modules. `Rat.num` is module
-qualification, not a property installed on a global `Rat` object or prototype.
 
 Some dictionaries depend on other dictionaries. Hexagon exports an ordinary factory
-function for them:
+function for them, named the same way:
 
 ```ts
-Vector.show(Show.string)
-Option.eq(Eq.int)
-Map.show(Show.string, Show.int)
+showVector(showString)
+eqOption(eqInt)
+showMap(showString, showInt)
 ```
 
-`Vector.show(Show.string)` returns the dictionary for `Show<Vector(String)>`. The
+`showVector(showString)` returns the dictionary for `Show<Vector(String)>`. The
 factory takes the element dictionary needed to build the collection dictionary.
 
 ## Dictionary parameters come last
@@ -329,9 +326,17 @@ If a generated name collides with an explicit export or another generated name, 
 compiler reports an error naming both declarations. It never silently adds numbers,
 mangles the name, or chooses one export by source order.
 
-Renaming the source function renames every generated function. Constraining a second
-type variable removes every direct function, leaving only the generic function, if it
-appears. Changing constraints, fundamental instances, public dictionaries, dictionary
+Dictionary names are generated too. `honor Area<Int>` beside
+`export let area<a: Area>` would export two `areaInt`s, a dictionary and a direct
+function, so the compiler asks you to rename `area`. Two dictionaries of one module
+that would share a name are the one exception: a module that honors a constraint for
+two imported types both called `Box` may have no name it could change, so Hexagon
+publishes neither dictionary and lists both in the build report instead.
+
+Renaming the source function renames every generated function, and renaming a
+constraint or a type renames its dictionaries. Constraining a second type variable
+removes every direct function, leaving only the generic function, if it appears.
+Changing constraints, fundamental instances, public dictionaries, dictionary
 members, factory parameters, or dictionary-parameter order can also change the
 JavaScript and TypeScript API. Packages
 that exchange dictionaries must use compatible Hexagon runtime dictionary formats.
@@ -350,8 +355,9 @@ that exchange dictionaries must use compatible Hexagon runtime dictionary format
 - public user types share a generic function under the original source name;
 - generic dictionary parameters come after all ordinary source parameters;
 - dictionary types describe complete, branded operation objects;
-- fundamental dictionaries live with constraints, user dictionaries live with types,
-  and dependent dictionaries are created by factories;
+- each public dictionary is exported from the module where its instance is written,
+  named for its constraint and type (`numInt`), and dependent dictionaries are
+  created by factories;
 - private implementation choices never reshape the JavaScript API; and
 - generated names and dictionary shapes are public compatibility commitments.
 
