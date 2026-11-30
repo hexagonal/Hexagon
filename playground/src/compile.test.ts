@@ -616,6 +616,21 @@ describe("compileSource", () => {
       expect(response.exportsNothing).toBe(false);
     });
 
+    /** FFI Part 9 §3: an instance that publishes no handle is listed, with why. */
+    test("lists an instance withheld from a public handle", () => {
+      const response = compileSource(43, `${MAIN}export constraint Parts<a> =\n` +
+        "    parts(x: a) -> Seq(Int)\n" +
+        "export record Box = {n: Int}\n" +
+        "honor Parts<Box> =\n" +
+        "    parts(b) = Seq.empty\n");
+
+      expect(response).toMatchObject({ kind: "compile-success", diagnostics: [] });
+      if (response.kind !== "compile-success") return;
+      expect(response.unpublishedHandles).toEqual([
+        { name: "partsBox", instance: "Parts<Box>", reason: "withheld" },
+      ]);
+    });
+
     test("reports nothing at all for a module whose exports are unconstrained", () => {
       const response = compileSource(42, `${MAIN}export fun plain(x: Int): Int = x + 1\n`);
 
@@ -627,6 +642,7 @@ describe("compileSource", () => {
       expect(response.generatedJavaScript).toEqual([]);
       expect(response.generatedDeclarations).toEqual([]);
       expect(response.zeroEntryPointExports).toEqual([]);
+      expect(response.unpublishedHandles).toEqual([]);
     });
 
     /**

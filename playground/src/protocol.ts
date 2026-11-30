@@ -11,6 +11,21 @@ export interface CompileRequest {
   readonly source: string;
 }
 
+/** One instance that publishes no public handle; see `CompileSuccess.unpublishedHandles`. */
+export interface UnpublishedHandle {
+  /** The handle it would have published, e.g. `describeBox`. */
+  readonly name: string;
+  /** The instance, as `Describe<Box>`. */
+  readonly instance: string;
+  readonly reason: "withheld" | "tie" | "base";
+  /** For `tie`, the other instances; for `base`, the base instance. */
+  readonly with?: readonly string[];
+  /** For `base`: the base instance's module, where it is another module's. */
+  readonly module?: string;
+  /** For `base`: the slot holds a dictionary the compiler builds here. */
+  readonly builtIn?: true;
+}
+
 export interface PlaygroundDiagnostic {
   readonly severity: "error" | "warning" | "information";
   readonly message: string;
@@ -91,6 +106,13 @@ export interface CompileSuccess {
    * cross-module plumbing, and what the exception removes is the typed surface.
    */
   readonly zeroEntryPointExports: readonly string[];
+  /**
+   * The ground instances of the project's own modules that would publish a
+   * public handle (FFI Part 9 §3) but do not, and why — the compiler's
+   * `Declarations.unpublishedHandles`, gathered from every module the buffer
+   * declares, since a tie can sit in a module other than the entry.
+   */
+  readonly unpublishedHandles: readonly UnpublishedHandle[];
   /**
    * The main module's shipped `.d.ts`: the text the compiler emits for it, byte
    * for byte, import lines included (FFI Part 1 §8.3 obligation 6). It declares

@@ -222,6 +222,11 @@ function compileWorkspace(
     // a private edition weighs its bytes in the module and publishes no face.
     generatedDeclarations: main.module.declarations.generatedSections,
     zeroEntryPointExports: main.module.declarations.zeroEntryPointExports,
+    // Every module the buffer declares, not the entry alone: a tie between two
+    // of a module's instances is reported where that module is.
+    unpublishedHandles: project.modules.flatMap(({ source, declarations }) =>
+      source.path === bufferPath ? declarations.unpublishedHandles : []
+    ),
     // The shipped file itself, byte for byte (FFI Part 1 §8.3 obligation 6):
     // the text `compileProject` wrote for this module, import lines and all.
     declarationFile: main.module.declarations.text,

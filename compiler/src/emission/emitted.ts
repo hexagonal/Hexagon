@@ -199,12 +199,17 @@ export interface UnpublishedHandle {
    * `withheld`: a member of its constraint, or of a base, names `Seq`,
    * `Array`, `JsMap` or `JsSet` (withheld until #992). `tie`: another instance
    * of this module would publish the same name, and no rename need exist, so
-   * neither does. `base`: a base instance it holds lost its handle to a tie or
-   * a collision.
+   * neither does. `base`: a base slot does not hold a public handle — the base
+   * instance published none (here or in its own module), or the slot holds a
+   * dictionary the compiler builds here (`builtIn`).
    */
   readonly reason: "withheld" | "tie" | "base";
   /** For `tie`, the other instances; for `base`, the base instance. */
   readonly with?: readonly string[];
+  /** For `base`: the base instance's module, where it is another module's. */
+  readonly module?: string;
+  /** For `base`: the slot holds a dictionary the compiler builds here, such as `Show<Bool>`'s. */
+  readonly builtIn?: true;
 }
 
 export interface Declarations extends Output {

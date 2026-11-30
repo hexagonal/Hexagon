@@ -469,6 +469,102 @@ describe("which instances publish", () => {
   });
 });
 
+describe("a base slot that holds no public handle is reported (FFI Part 9 §5)", () => {
+  test("a base answered by the compiler-built `Bool` evidence: no handle, a `base` record", async () => {
+    const files = [main([
+      "export constraint Pretty<a: Show> =",
+      "    pretty(x: a) -> String",
+      "honor Pretty<Bool> =",
+      "    pretty(b) = \"p\"",
+      "export constraint Keyed<a: Ord> =",
+      "    key(x: a) -> String",
+      "honor Keyed<Bool> =",
+      "    key(b) = \"k\"",
+      "let pr<t: Pretty>(x: t): String = show(x) ++ pretty(x)",
+      "export let shown(): String = pr(True)",
+    ])];
+    const module = emitted(project(files));
+    expect(jsHandles(module.javascript.text)).toEqual([]);
+    expect(dtsHandles(module.declarations.text)).toEqual([]);
+    expect(module.javascript.text).not.toContain("Object.freeze");
+    // No new run-time import: the slot keeps the literal the compiler builds.
+    expect(module.javascript.text).not.toContain("./Hex/Bool.js");
+    expect(module.declarations.unpublishedHandles).toEqual([
+      { name: "prettyBool", instance: "Pretty<Bool>", reason: "base", with: ["Show<Bool>"], builtIn: true },
+      { name: "keyedBool", instance: "Keyed<Bool>", reason: "base", with: ["Ord<Bool>"], builtIn: true },
+    ]);
+    const exports = await runProject(files);
+    expect((exports["shown"] as () => string)()).toBe("Truep");
+  });
+
+  test("a base instance that lost its handle in another module: a `base` record naming its module", () => {
+    const module = emitted(project([
+      ["/A.hex", ["module A", "export record Box = {n: Int}"].join("\n")],
+      ["/B.hex", ["module B", "export record Box = {n: Int}"].join("\n")],
+      ["/Lib.hex", [
+        "module Lib",
+        "import A",
+        "import B",
+        "export constraint Describe<a> =",
+        "    describe(x: a) -> String",
+        "honor Describe<A.Box> =",
+        "    describe(b) = \"a\"",
+        "honor Describe<B.Box> =",
+        "    describe(b) = \"b\"",
+      ].join("\n")],
+      main([
+        "import A",
+        "import Lib",
+        "export constraint Loud<a: Lib.Describe> =",
+        "    shout(x: a) -> String",
+        "honor Loud<A.Box> =",
+        "    shout(b) = \"A\"",
+      ]),
+    ]));
+    expect(jsHandles(module.javascript.text)).toEqual([]);
+    expect(module.declarations.unpublishedHandles).toEqual([
+      { name: "loudBox", instance: "Loud<A.Box>", reason: "base", with: ["Describe<A.Box>"], module: "Lib" },
+    ]);
+  });
+
+  test("a base instance with a handle in another module is the very object the slot holds", async () => {
+    const files: Files = [
+      ["/Lib.hex", [
+        "module Lib",
+        "export constraint Describe<a> =",
+        "    describe(x: a) -> String",
+        "export record Box = {n: Int}",
+        "honor Describe<Box> =",
+        "    describe(b) = \"box\"",
+      ].join("\n")],
+      main([
+        "import Lib",
+        "export constraint Loud<a: Lib.Describe> =",
+        "    shout(x: a) -> String",
+        "honor Loud<Lib.Box> =",
+        "    shout(b) = \"BOX\"",
+        "export let use(b: Lib.Box): String = shout(b) ++ Lib.describe(b)",
+      ]),
+    ];
+    const compiled = project(files);
+    const home = emitted(compiled);
+    expect(jsHandles(home.javascript.text)).toEqual(["loudBox"]);
+    expect(home.declarations.text).toContain("export declare const loudBox: Loud.Dictionary<Lib.Box>;");
+    expect(home.declarations.unpublishedHandles).toEqual([]);
+    expect(await typeScriptErrors(declarationSet(compiled))).toEqual([]);
+    // One run, one module graph: `Main` re-exports the dictionary it imported
+    // from `Lib` as linkage, which is the object `Lib` publishes as `describeBox`.
+    const exports = await runProject(files);
+    const slot = (exports["loudBox"] as { Describe: unknown }).Describe;
+    expect(slot).toBe(exports["__Describe_Box"]);
+    expect(Object.isFrozen(slot)).toBe(true);
+    expect(Object.isFrozen(exports["loudBox"])).toBe(true);
+    expect(home.javascript.text).toContain("const __Loud_Box = Object.freeze({ Describe: __Describe_Box,");
+    expect(emitted(compiled, "/Lib.hex").javascript.text)
+      .toContain("export { __Describe_Box as describeBox };");
+  });
+});
+
 describe("collisions (FFI Part 9 §12)", () => {
   test("a handle named as an explicit export is a hard error naming both and the rename", () => {
     const compiled = compile([main([
@@ -509,6 +605,42 @@ describe("collisions (FFI Part 9 §12)", () => {
     const module = emitted(compiled);
     expect(jsHandles(module.javascript.text)).toEqual([]);
     expect(module.javascript.text).toContain("function areaInt(");
+  });
+
+  test("a handle named as the generated exception guard names the parties the author can rename", () => {
+    const compiled = compile([main([
+      "export constraint Is<a> =",
+      "    check(x: a) -> Bool",
+      "export record HexError = {n: Int}",
+      "honor Is<HexError> =",
+      "    check(e) = True",
+      "export exception Oops(n: Int)",
+    ])]);
+    expect(compiled.diagnostics.map(({ severity, message, labels }) => ({
+      severity,
+      message,
+      labels: labels?.map(({ message: label }) => label),
+    }))).toEqual([{
+      severity: "error",
+      message: "the public handle `isHexError` of instance `Is<HexError>` conflicts with the guard " +
+        "`isHexError` that exporting an exception generates; rename `Is` or `HexError`",
+      labels: ["`isHexError` is generated from this declaration"],
+    }]);
+  });
+
+  test("a handle named as an `extern enum`'s generated conversion names the parties the author can rename", () => {
+    const compiled = compile([main([
+      "export constraint FromJs<a> =",
+      "    fromJs(x: a) -> Int",
+      "export extern enum Mode = \"on\" as On | \"off\" as Off",
+      "honor FromJs<Mode> =",
+      "    fromJs(m) = 1",
+    ])]);
+    expect(compiled.diagnostics.map(({ severity, message }) => ({ severity, message }))).toEqual([{
+      severity: "error",
+      message: "the public handle `fromJsMode` of instance `FromJs<Mode>` conflicts with the conversion " +
+        "`fromJsMode` that `extern enum Mode` generates; rename `FromJs` or `Mode`",
+    }]);
   });
 
   test("two handles of one name with no local rename publish neither, and are reported", () => {
