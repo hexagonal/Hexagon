@@ -1393,7 +1393,7 @@ describe("emitJavaScript", () => {
     expect(text).not.toContain("fromInt: __a => BigInt(__a)");
     expect(text).toContain("__Signed_BigInt");
     const companion = project.modules
-      .find(({ source }) => source.path.endsWith("BigInt.hex"))!.javascript.text;
+      .find(({ source }) => source.path.endsWith("/BigInt.hex"))!.javascript.text;
     expect(companion).toContain("const nativeFromInt = __a => BigInt(__a);");
     expect((await runProject(files))["result"]).toBe(6n);
   });
@@ -1567,7 +1567,7 @@ describe("emitJavaScript", () => {
     expect(text).toContain("__Integral_BigInt");
     expect(text).toContain('from "./Hex/BigInt.js"');
     const companion = project.modules
-      .find(({ source }) => source.path.endsWith("BigInt.hex"))!.javascript.text;
+      .find(({ source }) => source.path.endsWith("/BigInt.hex"))!.javascript.text;
     expect(companion).toContain("gcd:");
     expect(companion).toContain("Ord:");
     expect(companion).toContain("Num:");

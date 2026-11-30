@@ -1315,7 +1315,11 @@ describe("AnalysisSession.rename", () => {
     // The two refusals are not alternatives: a checker-known constraint has no
     // declaring module to name, so naming whichever module mentioned it first
     // is the fault §10's row forbids.
-    const source = "module Main\n\n" + "export let word: String = show(1)\n";
+    // At `Unit`, whose instance is compiler-built: a companion's instance
+    // would bring `Hex/Show.hex` into the program, since its public handle is
+    // declared at `Show.Dictionary` (FFI Part 9 §3), and `show` would then be
+    // that module's member rather than a name declared nowhere.
+    const source = "module Main\n\n" + "export let word: String = show(())\n";
     const { session } = sessionOf({ "/main.hex": source });
     expect(refusal(session.rename("/main.hex", at(source, "show"), "display")))
       .toBe("`show` is built into the compiler, so it has no declaration to rename.");
@@ -1349,13 +1353,19 @@ describe("AnalysisSession.rename", () => {
     const reaching = "module Main\n\n" + "record Person = {name: String}\n" +
       "honor Show<Person> =\n    show(person) = person.name\n" +
       "let ordering: Ordering = Ordering.Less\n";
+    //
+    // Since FFI Part 9 §3 (#886 stage 2) `Ordering.hex`'s declaration file
+    // declares `showOrdering: Show.Dictionary<Ordering>`, which brings
+    // `Show.hex` — the declaring module — into the program beside the
+    // mentioner. The refusal then names the declaration's module, and still
+    // never the mentioner's.
     const { session: reachingSession } = sessionOf({ "/main.hex": reaching });
     expect(refusal(reachingSession.rename("/main.hex", at(reaching, "Show"), "Display")))
-      .toBe("`Show` is built into the compiler, so it has no declaration to rename.");
+      .toBe("`Show` is declared in module `Hex.Show`, which this project does not own.");
     // The same caret through `prepareRename`, the query an editor asks first:
     // one arrangement answers both, and the refusal a user reads is this one.
     expect(refusal(reachingSession.prepareRename("/main.hex", at(reaching, "Show"))))
-      .toBe("`Show` is built into the compiler, so it has no declaration to rename.");
+      .toBe("`Show` is declared in module `Hex.Show`, which this project does not own.");
   });
 
   test("a not-owned name is its declaring module's, with a mentioner in the set", () => {

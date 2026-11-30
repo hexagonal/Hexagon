@@ -200,17 +200,27 @@ describe("a user module plans from the program's table, a prelude module from it
     // because `Vector.hex`'s sorts import them, and `Num.hex` because the
     // collections' `sum` and `product` do. `Eq.hex` is emitted because the
     // declaration files of `Ord.hex` and `Hash.hex` import its dictionary
-    // interface for their base slot (FFI Part 9 §7.1, #886). (`Iterable.hex`
+    // interface for their base slot (FFI Part 9 §7.1, #886), and every
+    // constraint a companion's instance publishes a handle of (`Show.hex`,
+    // `Signed.hex`, `Real.hex`, …) because that handle's declaration imports its
+    // interface (§3, #886 stage 2). (`Iterable.hex`
     // is absent because this program no longer reaches it: a `toSeq` at a
     // collection imports the companion's member since #1141.)
     expect(shortfalls.map(({ path }) => path)).toEqual([
+      "/Hex/Show.hex",
       "/Hex/Num.hex",
+      "/Hex/Signed.hex",
+      "/Hex/FromBigInt.hex",
+      "/Hex/Frac.hex",
       "/Hex/Pow.hex",
+      "/Hex/Concat.hex",
+      "/Hex/Bitwise.hex",
       "/Hex/Eq.hex",
       "/Hex/Hash.hex",
       "/Hex/Ordering.hex",
       "/Hex/Ord.hex",
       "/Hex/Sign.hex",
+      "/Hex/Real.hex",
       "/Hex/Integral.hex",
       "/Hex/Int.hex",
       "/Hex/Nat.hex",

@@ -219,7 +219,7 @@ describe("`Show<String>` is the identity, and takes no key for it", () => {
     // The member's implementation is its own module-level binding since #444 —
     // §4.6's law reaching emission — and the record's slot names it.
     expect(text).toContain("const __Show_String_show = value => value;");
-    expect(text).toContain("const __Show_String = { show: __Show_String_show };");
+    expect(text).toContain("const __Show_String = Object.freeze({ show: __Show_String_show });");
     expect(text).not.toContain("show: value => String(value)");
   });
 });

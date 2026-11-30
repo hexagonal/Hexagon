@@ -14,9 +14,10 @@ import { typeScriptErrors } from "../support/typescript-check.js";
  * `Describe.Dictionary<a>` in its own file and, through a minted type-only
  * named import of the namespace, in every other.
  *
- * The interface is inert in this stage — no handle, factory or generic
- * edition is typed by it yet — so it changes no JavaScript. Each shape is
- * checked by text and by real `tsc` over the whole emitted set.
+ * A ground instance's public handle is typed by it (§3, stage 2; see
+ * `dictionary-handles.test.ts`); no factory or generic edition is yet, and the
+ * interface itself changes no JavaScript. Each shape is checked by text and by
+ * real `tsc` over the whole emitted set.
  */
 
 /** One compiled project, with its diagnostics asserted empty. */
@@ -60,7 +61,11 @@ function interfaceKeys(text: string, constraint: string): readonly string[] {
 
 /** The keys of one emitted JavaScript dictionary object literal, in order. */
 function dictionaryKeys(javascript: string, dictionary: string): readonly string[] {
-  const line = javascript.split("\n").find((text) => text.startsWith(`const ${dictionary} = {`));
+  // A dictionary that publishes a handle is frozen at its definition (§3.4).
+  const line = javascript.split("\n").find((text) =>
+    text.startsWith(`const ${dictionary} = {`) ||
+    text.startsWith(`const ${dictionary} = Object.freeze({`)
+  );
   if (line === undefined) throw new Error(`no dictionary ${dictionary}`);
   return [...line.matchAll(/[{,] ([A-Za-z_][A-Za-z0-9_]*):/gu)].map((match) => match[1]!);
 }
@@ -111,6 +116,8 @@ const SAMPLE_DECLARATIONS = [
   "export declare const Box: (record: { n: number }) => Box;",
   "export type Bag<a> = { tag: \"Bag\"; item1: a };",
   "export declare const Bag: <a>(item1: a) => Bag<a>;",
+  "export declare const describeBox: Describe.Dictionary<Box>;",
+  "export declare const loudBox: Loud.Dictionary<Box>;",
   "export declare const known: (b: Box) => string;",
   "",
 ].join("\n");

@@ -38,7 +38,7 @@ function companion(source: string): string {
   const project = compileMain("module Main\n\n" + source);
   expect(project.diagnostics).toEqual([]);
   return project.modules
-    .find(({ source: file }) => file.path.endsWith("BigInt.hex"))!.javascript.text;
+    .find(({ source: file }) => file.path.endsWith("/BigInt.hex"))!.javascript.text;
 }
 
 /** What a thunk threw, or `undefined` if it returned. */
@@ -472,7 +472,7 @@ describe("the conversions (Primitive Types §6)", () => {
     const project = compileMain("module Main\n\n" + "export let f: Float = BigInt.toFloat(5n)\n");
     expect(project.diagnostics).toEqual([]);
     const declarations = project.modules
-      .find(({ source }) => source.path.endsWith("BigInt.hex"))!.declarations.text;
+      .find(({ source }) => source.path.endsWith("/BigInt.hex"))!.declarations.text;
 
     expect(declarations).toContain(
       "@throws {FloatRangeFault} when the integer is too large for any `Float`\n",
@@ -518,7 +518,7 @@ describe("`Eq` and `Hash` at BigInt", () => {
       "export let r: Bool = differ(1n, 2n)\n",
     );
     const instance = text.split("\n")
-      .find((line) => line.includes("__Eq_BigInt = {"));
+      .find((line) => line.includes("__Eq_BigInt = Object.freeze({"));
 
     expect(instance).toBeDefined();
     // One key each, so nothing shadows anything: a duplicate `notEquals:` is

@@ -119,6 +119,10 @@ function compileWorkspace(
       // the demand is the re-emitted importers', gathered as `compileProject`
       // gathers it, together with the project's.
       copyDemand: mergedCopyDemand(module.copyDemand, demanded.get(module.name)),
+      // A sixth (FFI Part 9 §3): which instances publish a handle reads other
+      // modules' answers, so the pane shows the handles that ship only if it
+      // is handed the plan `compileProject` settled.
+      dictionaryHandles: module.dictionaryHandles,
     });
     for (const { module: exporter, term, types } of javascript.copyDemands) {
       // As `compileProject` checks: an exporter already re-emitted would leave

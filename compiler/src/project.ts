@@ -46,8 +46,12 @@ import {
   emitJavaScript,
   emittedModuleSpecifier,
   constraintHomeKey,
+  type DictionaryHandlePlan,
+  type DictionaryHandleTable,
   type NominalHome,
   nominalHomeKey,
+  planDictionaryHandles,
+  recordDictionaryHandles,
   runtimeDeclarationsText,
   runtimeGlobalsText,
   RUNTIME_DECLARATIONS_STEM,
@@ -56,6 +60,7 @@ import {
 import {
   fundamentalInstancesOf,
   fundamentalSeatsOf,
+  planFundamentalSpecializations,
   preludeBoolUnion,
   type FundamentalInstances,
   type FundamentalType,
@@ -137,6 +142,13 @@ export interface CompiledModule {
    * options also adds the `JavaScript.copyDemands` its re-emissions report.
    */
   readonly copyDemand: ReadonlyMap<string, readonly (readonly FundamentalType[])[]>;
+  /**
+   * Which of this module's instances publish a public handle (FFI Part 9 §3),
+   * carried for `runtimes`' reason: the plan reads other modules' answers, so
+   * a host that re-emits this module (the Playground) passes it back rather
+   * than emitting a JavaScript pane without the handles that ship.
+   */
+  readonly dictionaryHandles: DictionaryHandlePlan;
 }
 
 /** One explicitly selected source file and the modules it contributes. */
@@ -154,7 +166,7 @@ export interface CompiledRoot {
  */
 type CheckedModule = Omit<
   CompiledModule,
-  "javascript" | "declarations" | "dataOnlyHomes" | "copyDemand"
+  "javascript" | "declarations" | "dataOnlyHomes" | "copyDemand" | "dictionaryHandles"
 >;
 
 /**
@@ -1831,6 +1843,27 @@ export function compileProject(
   // Each module's emission options, kept for the second emission of a module
   // whose literal patterns were built (`regex.md` §8).
   const emissionOptions = new Map<string, Parameters<typeof emitJavaScript>[1]>();
+  // FFI Part 9 §3, §5: which instances publish a handle. Emission runs
+  // importers first, but a handle's base slot may hold another module's
+  // instance, so the plans are settled beforehand, dependencies first, each
+  // reading the table the modules before it filled.
+  const handleTable: DictionaryHandleTable = { instances: new Set(), boundary: new Set() };
+  const handlePlans = new Map<string, DictionaryHandlePlan>();
+  for (const path of ordered) {
+    const module = checked.get(path);
+    if (module === undefined) continue;
+    const specializations = planFundamentalSpecializations(
+      module.core,
+      fundamentalSeats.get(module.name) ?? fundamentalInstances,
+    ).specializations;
+    const plan = planDictionaryHandles(module.core, {
+      homes: nominalHomes,
+      table: handleTable,
+      specializationNames: new Map(specializations.map(({ name, sourceName }) => [name, sourceName])),
+    });
+    recordDictionaryHandles(handleTable, plan);
+    handlePlans.set(path, plan);
+  }
   for (const path of [...ordered].reverse()) {
     const module = checked.get(path);
     if (module === undefined) continue;
@@ -1854,8 +1887,10 @@ export function compileProject(
       if (reusedEmission === undefined) statistics.seatsEmitted += 1;
       else statistics.emissionsReused += 1;
     }
+    const dictionaryHandles = handlePlans.get(path)!;
     const options = {
       exportInstanceEvidence: true,
+      dictionaryHandles,
       dataOnlyHomes,
       runtimes,
       runtimeGlobalsSpecifier,
@@ -1887,6 +1922,7 @@ export function compileProject(
       nominalHomes,
       modulePath: path,
       fundamentalInstances: fundamentalSeats.get(module.name) ?? fundamentalInstances,
+      dictionaryHandles,
     });
     emittedModules.set(path, {
       source,
@@ -1902,6 +1938,7 @@ export function compileProject(
       javascript,
       declarations,
       copyDemand: demand ?? new Map(),
+      dictionaryHandles,
     });
   }
   const regexBuilder = buildRegexLiterals(emittedModules, emissionOptions, injectedUnits, runtimeBasename, diagnostics);
