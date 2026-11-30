@@ -318,13 +318,15 @@ Generated declarations contain no entries for:
 - local variables, loops, matches, pipes, or dot-call syntax;
 - private declarations;
 - `Iterable.Item` or iteration instances;
-- derived operations that were not exported as ordinary functions; or
+- derived operations that were not exported as ordinary functions, except inside a
+  published dictionary; or
 - internal dictionary objects that no foreign caller can name.
 
 These mechanisms affect checking or implementation, not the supported TypeScript
-surface. When compiler-produced dictionaries genuinely become callable public API—as
-they can for constrained polymorphic exports—they appear deliberately under the rules
-of the later dedicated chapter.
+surface. Dictionaries that are public API appear deliberately: an instance of an
+exported constraint for a public type, written or derived, publishes its dictionary as
+a value that constrained polymorphic exports can accept, under the rules of the later
+dedicated chapter.
 
 ## A declaration is not the Hexagon type checker
 
