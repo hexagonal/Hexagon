@@ -192,8 +192,10 @@ describe("the guard refuses, and the selection reads off the binding", () => {
       "export let more: Bool = [1, 3] < [1, 2]\n";
     const javascript = emitted(source);
 
+    // The literal opens with its `Eq` base slot (#1654); `compare` follows it.
+    expect(javascript).toContain("const __Ord_Vector_Int = ({ Eq: { equals: ");
     expect(javascript).toContain(
-      "const __Ord_Vector_Int = ({ compare: (__left, __right) => (() => { " +
+      "compare: (__left, __right) => (() => { " +
         "const __rightStep = __right[Symbol.iterator]();",
     );
     expect(javascript).toContain(

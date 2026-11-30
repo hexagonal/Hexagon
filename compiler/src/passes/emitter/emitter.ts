@@ -9549,7 +9549,7 @@ class JavaScriptEmitter {
     const subject = item.subject;
     const components = componentEvidence(item.components);
     const equals = (left: string, right: string): string =>
-      this.#derivedEquals(subject, left, right, evidenceNames, false, components);
+      this.#derivedEquals(subject, left, right, evidenceNames, undefined, components);
     if (item.constraint === "Eq") {
       return [
         { name: "equals", rendered: `(__left, __right) => ${equals("__left", "__right")}` },
@@ -10103,32 +10103,32 @@ class JavaScriptEmitter {
   /**
    * One component of a derived or structural `equals`; see `#componentCompare`.
    *
-   * `hashBacked` changes which dictionary the component is asked for, never
-   * whether it is asked (#609). The components of a `Hash` node were raised as
-   * `Hash` requirements, so its evidence is keyed under `Hash` and the equality
-   * comes out of that dictionary's `Eq` base slot — asking for the same
-   * evidence under `Eq` would name a dictionary the checker never selected.
+   * `backing` changes which dictionary the component is asked for, never
+   * whether it is asked (#609). The components of a `Hash` or an `Ord` node were
+   * raised under that node's constraint, so their evidence is keyed under it and
+   * the equality comes out of that dictionary's `Eq` base slot — asking for the
+   * same evidence under `Eq` would name a dictionary the checker never selected.
    */
   #componentEquals(
     type: Typed.Type,
     left: string,
     right: string,
     evidenceNames: EvidenceNames,
-    hashBacked: boolean,
+    backing: EqualityBacking,
     evidence: Core.Evidence | undefined,
   ): string {
     if (componentDispatch(evidence)) {
-      const dictionary = hashBacked
-        ? `${
-          this.#emitEvidence(evidence, "Hash", this.#module.span, evidenceNames)
-        }.${HASH_EQUALITY_SLOT}`
-        : this.#emitEvidence(evidence, "Eq", this.#module.span, evidenceNames);
+      const dictionary = backing === undefined
+        ? this.#emitEvidence(evidence, "Eq", this.#module.span, evidenceNames)
+        : `${
+          this.#emitEvidence(evidence, backing, this.#module.span, evidenceNames)
+        }.${equalitySlot(backing)}`;
       return `${dictionary}.equals(${left}, ${right})`;
     }
     const components = evidence?.kind === "Structural"
       ? componentEvidence(evidence.components)
       : undefined;
-    return this.#derivedEquals(type, left, right, evidenceNames, hashBacked, components);
+    return this.#derivedEquals(type, left, right, evidenceNames, backing, components);
   }
 
   #derivedEquals(
@@ -10136,10 +10136,10 @@ class JavaScriptEmitter {
     left: string,
     right: string,
     evidenceNames: EvidenceNames,
-    hashBacked = false,
-    // Carried in both modes (#609). When `hashBacked` this renders the `Eq`
-    // base slot of a *structural `Hash`* dictionary, whose components the
-    // checker raised as `Hash` rather than `Eq` — a difference in which dictionary each
+    backing: EqualityBacking = undefined,
+    // Carried in every mode (#609). With a `backing` this renders the `Eq`
+    // base slot of a *structural `Hash` or `Ord`* dictionary, whose components
+    // the checker raised under that constraint rather than `Eq` — a difference in which dictionary each
     // component is named under, which `#componentEquals` reads, and not a reason
     // to drop the selection: dropping it fell back to a representation walk that
     // decides a reached tagged union by JavaScript `===`.
@@ -10156,7 +10156,7 @@ class JavaScriptEmitter {
         componentLeft,
         componentRight,
         evidenceNames,
-        hashBacked,
+        backing,
         this.#componentEvidenceAt(components, key),
       );
     if (type.kind === "Primitive") {
@@ -10165,16 +10165,16 @@ class JavaScriptEmitter {
         : `${left} === ${right}`;
     }
     if (type.kind === "Variable") {
-      const dictionary = hashBacked
-        ? `${
+      const dictionary = backing === undefined
+        ? this.#equalityDictionary(type.id, evidenceNames)
+        : `${
           this.#dictionary(
             type.id,
-            preRegisteredSeat("Hash"),
+            preRegisteredSeat(backing),
             this.#module.span,
             evidenceNames,
           )
-        }.${HASH_EQUALITY_SLOT}`
-        : this.#equalityDictionary(type.id, evidenceNames);
+        }.${equalitySlot(backing)}`;
       return `${dictionary}.equals(${left}, ${right})`;
     }
     if (type.kind === "Tuple") {
@@ -10245,11 +10245,11 @@ class JavaScriptEmitter {
       // asked of the minting seat, not written here — it names a property of
       // whatever dictionary the selection resolved to, and the spelling of that
       // property is §6.2's to decide.
-      const equals = hashBacked
-        ? `${
-          this.#subDictionary(components, "value", "Hash", type.value, evidenceNames)
-        }.${HASH_EQUALITY_SLOT}`
-        : this.#subDictionary(components, "value", "Eq", type.value, evidenceNames);
+      const equals = backing === undefined
+        ? this.#subDictionary(components, "value", "Eq", type.value, evidenceNames)
+        : `${
+          this.#subDictionary(components, "value", backing, type.value, evidenceNames)
+        }.${equalitySlot(backing)}`;
       return `${this.#useHelper("mapEquals")}(${hash}, ${equals}, ${left}, ${right})`;
     }
     if (type.kind === "Record") {
@@ -10659,17 +10659,8 @@ class JavaScriptEmitter {
     self?: string,
   ): readonly DerivedSlot[] {
     if (constraint === "Hash") {
-      const equals = this.#derivedEquals(type, "__left", "__right", evidenceNames, true, components);
       return [
-        {
-          // The **write** side of the same slot the walks above read: a derived
-          // or structural `Hash` fills its `Eq` base itself rather than taking
-          // evidence for it. Through the minting seat for that reason — a
-          // literal here and a minted spelling at the reads would be #718 with
-          // the two sides swapped.
-          name: HASH_EQUALITY_SLOT,
-          rendered: `{ equals: (__left, __right) => ${equals}, notEquals: (__left, __right) => !(${equals}) }`,
-        },
+        this.#derivedEqualitySlot("Hash", type, components, evidenceNames),
         derivedArrow(
           "hash",
           ["__value"],
@@ -10678,7 +10669,7 @@ class JavaScriptEmitter {
       ];
     }
     if (constraint === "Eq") {
-      const equals = this.#derivedEquals(type, "__left", "__right", evidenceNames, false, components);
+      const equals = this.#derivedEquals(type, "__left", "__right", evidenceNames, undefined, components);
       return [
         derivedArrow("equals", ["__left", "__right"], equals),
         derivedArrow("notEquals", ["__left", "__right"], `!(${equals})`),
@@ -10694,8 +10685,10 @@ class JavaScriptEmitter {
       // times over. At `Unit` every pair is equal, so the defaults' tie answers
       // are the whole of them.
       const compare = this.#derivedCompare(type, "__left", "__right", evidenceNames, components);
+      const equality = this.#derivedEqualitySlot("Ord", type, components, evidenceNames);
       if (isUnit(type)) {
         return [
+          equality,
           derivedArrow("compare", ["__left", "__right"], compare),
           derivedArrow("max", ["__left", "__right"], "__right"),
           derivedArrow("min", ["__left", "__right"], "__left"),
@@ -10703,6 +10696,7 @@ class JavaScriptEmitter {
       }
       const ordered = self === undefined ? `(${compare})` : `${self}.compare(__left, __right)`;
       return [
+        equality,
         derivedArrow("compare", ["__left", "__right"], compare),
         derivedArrow("max", ["__left", "__right"], `${ordered}.tag === "Greater" ? __left : __right`),
         derivedArrow("min", ["__left", "__right"], `${ordered}.tag === "Greater" ? __right : __left`),
@@ -10723,6 +10717,33 @@ class JavaScriptEmitter {
       return [{ name: "concat", rendered: this.#useVectorRuntime("concat") }];
     }
     return [];
+  }
+
+  /**
+   * The `Eq` base slot of a compiler-built `Hash` or `Ord` dictionary
+   * (Constraints §6, #1654).
+   *
+   * A dictionary holds its base constraints' dictionaries in its slots, so a
+   * body under `<t: Ord>` reaches `==` as `t`'s `Ord` dictionary's `Eq` slot.
+   * A structural dictionary has no `Eq` instance to point that slot at — its
+   * components were raised under the node's own constraint, never under `Eq` —
+   * so it fills the slot itself, with the equality walk reading each
+   * component's equality out of that component's own `Eq` base slot. The
+   * **write** side of the slot the walks above read: through the minting seat,
+   * since a literal here and a minted spelling at the reads would be #718 with
+   * the two sides swapped.
+   */
+  #derivedEqualitySlot(
+    backing: "Hash" | "Ord",
+    type: Typed.Type,
+    components: ComponentEvidence,
+    evidenceNames: EvidenceNames,
+  ): DerivedSlot {
+    const equals = this.#derivedEquals(type, "__left", "__right", evidenceNames, backing, components);
+    return {
+      name: equalitySlot(backing),
+      rendered: `{ equals: (__left, __right) => ${equals}, notEquals: (__left, __right) => !(${equals}) }`,
+    };
   }
 
   /**
@@ -18428,6 +18449,21 @@ function preRegisteredSeat(name: Typed.ConstraintName): ConstraintSeat {
  * anyone remembering they exist.
  */
 const HASH_EQUALITY_SLOT: string = preRegisteredBaseSlots("Hash").get("Eq")!;
+
+/** The same for `Ord`, whose structural dictionary fills its `Eq` base too (#1654). */
+const ORD_EQUALITY_SLOT: string = preRegisteredBaseSlots("Ord").get("Eq")!;
+
+/**
+ * Which constraint a structural equality walk's components were raised under:
+ * `undefined` for an `Eq` node, whose components answer `Eq` directly, or the
+ * `Hash` or `Ord` node whose `Eq` base slot the walk fills.
+ */
+type EqualityBacking = "Hash" | "Ord" | undefined;
+
+/** The `Eq` base slot of a backing constraint's dictionary. */
+function equalitySlot(backing: "Hash" | "Ord"): string {
+  return backing === "Hash" ? HASH_EQUALITY_SLOT : ORD_EQUALITY_SLOT;
+}
 
 /**
  * Which constraint a `Dictionary` evidence node is keyed by.
