@@ -791,11 +791,16 @@ describe("§3.4 — ground structural dictionaries hoist by their shape", () => 
    * `const __Ord_Bool = { Eq: __Eq_Bool_1, … }` above the `const __Eq_Bool_1`
    * it names: a `ReferenceError` on the first import of the module.
    *
+   * Since FFI Part 9 §3.4 (#886 stage 2) the slot holds neither a hoisted name
+   * nor a literal: in `Bool`'s own module the instance answering `Eq<Bool>` is
+   * the one written beside it, so the slot is that dictionary, and the
+   * instances' own dependency order puts it first.
+   *
    * An explicit host grant is the way to reach a replacement `Bool` member's
    * emitted text, which is what `bool-union.test.ts` uses to prove its integrity
    * check runs.
    */
-  test("an eagerly-read base-constraint slot keeps its literal", () => {
+  test("an eagerly-read base-constraint slot is never a hoisted name", () => {
     const files = [
       [
         "/Bool.hex",
@@ -818,11 +823,12 @@ describe("§3.4 — ground structural dictionaries hoist by their shape", () => 
     const text = member.javascript.text;
 
     expect(text).toContain(
-      "const __Ord_Bool = { Eq: ({ equals: (__left, __right) => __left === __right,",
+      "const __Ord_Bool = Object.freeze({ Eq: __Eq_Bool, compare: __Ord_Bool_compare,",
     );
     expect(text).toContain(
-      "const __Hash_Bool = { Eq: ({ equals: (__left, __right) => __left === __right,",
+      "const __Hash_Bool = Object.freeze({ Eq: __Eq_Bool, hash: __Hash_Bool_hash });",
     );
+    expect(text.indexOf("const __Eq_Bool = ")).toBeLessThan(text.indexOf("const __Ord_Bool = "));
     // The invariant behind the pin, stated so a future reader sees what broke:
     // no `const` in this module names a binding declared after it.
     expect(text).not.toContain("__Eq_Bool_1");

@@ -312,6 +312,8 @@ loading and top-level execution described in the Modules chapter.
 Generated JavaScript contains implementation details needed to run the program. A
 private helper may remain plainly visible in the file, and a compiler-generated
 dictionary may have an understandable name, but neither fact makes it a supported API.
+The dictionaries you may rely on are the published ones that the Constraints in
+JavaScript chapter describes.
 
 The public contract is the module's exports together with its generated TypeScript
 declaration. Read the JavaScript to understand behavior; read the `.d.ts` to understand

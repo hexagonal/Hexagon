@@ -2,7 +2,7 @@
 
 **Status:** Decided (July 2026), revised in place after external review (Sol) before landing — see **correction records §17**. §3.2's candidates judgment for a prelude module's exports stated 2026-11-02, confirmed by James: it is that module's own seat's (Modules §5.5). *(#876: a specialization or base-name generic edition whose signature names a captured foreign collection is published under its §6/§4.2 name as FFI Part 7 §7 occasion 4's stable export wrapper; the names and the ABI of §8.1 are unchanged, and what the name binds is Part 7's.)* Revised 2026-11-02, ruled by James (#1438): specializations only for an export with exactly one constrained type variable (§3.2); an export with two or more reaches JavaScript through its generic edition when §4.1 triggers it, and Hexagon's own calls to it at fundamental types through copies made on demand (§8.3); see correction record §17.3. Implemented by #1438; conformance: `compiler/src/conformance/copies-on-demand.test.ts`. The generic edition (§4) is not yet emitted (see #1442), so until it is, an export with two or more constrained variables has no typed JavaScript entry point. Revised 2026-11-02, ruled by James (§13.4), spec-only with implementation #1442: §4.1's non-fundamental clause binds only an export with one constrained variable, so fundamental evidence alone triggers the generic edition of an export with two or more; see correction record §17.4. Normative promotion of `spec/notes/ffi-zero-cost-primitive-exports.md`. This is a **component FFI spec**: it fixes the JavaScript/TypeScript export surface of constrained-polymorphic Hexagon functions — and only that. It is **not** the general FFI spec and does not begin it; extern syntax, boundary type mapping, and the rest of the FFI agenda remain owed to the FFI consolidation session.
 **Scope:** The closed fundamental type set and its pre-v1 review obligation; the normative specialization-set algorithm (which named dictionary-free entry points exist), including the one-variable rule, and the copies Hexagon's own calls receive where that rule generates none; the generic base-name edition and its public-evidence trigger; the deterministic naming algorithm, base-name reservation, and hard collision errors; the required-emission contract separated from optimizer freedom; `.d.ts` faces for specializations (lowercase Hexagon-originated binders); ABI events; diagnostics; acceptance tests including the code-size acceptance obligation.
-**Not in scope:** **Everything about dictionaries themselves** — evidence shapes, `Constraint.Dictionary<a>` declarations, handle ownership and names (`Signed.int`, `Rat.signed`), parameterized factories (`Vector.show(...)`), trailing-evidence ordering, base constraint nesting, branding, validation, and cross-package dictionary ABI — is owned normatively by FFI Part 9 (`ffi-part9-exported-dictionaries.md`); this document consumes those rules by reference and redesigns nothing. Also not in scope: extern declaration syntax; `Array(a)`/`Map`/`Set` boundary packages; `JsValue`; the internal (Hexagon-side) dictionary-passing scheme (Constraints §6, refined in direction by Part 9).
+**Not in scope:** **Everything about dictionaries themselves** — evidence shapes, `Constraint.Dictionary<a>` declarations, handle homes and names (`signedInt`, `signedRat`), parameterized factories (`showVector(...)`), trailing-evidence ordering, base constraint nesting, branding, validation, and cross-package dictionary ABI — is owned normatively by FFI Part 9 (`ffi-part9-exported-dictionaries.md`); this document consumes those rules by reference and redesigns nothing. Also not in scope: extern declaration syntax; `Array(a)`/`Map`/`Set` boundary packages; `JsValue`; the internal (Hexagon-side) dictionary-passing scheme (Constraints §6, refined in direction by Part 9).
 **Companions:** FFI Part 9 (`ffi-part9-exported-dictionaries.md`; dictionary ABI consumed); `spec/notes/ffi-exported-dictionaries.md` (historical decision source); `spec/notes/ffi-proto-spec-questions.md` §8; Constraints §4–§6 (lawfulness, coherence, dictionary compilation); Functions §4/§8 (typed forms, generalization); Primitive Types §1 (fundamental JS representations); Numeric Literals §5 (`fromInt` erasure); Decisions Batch 2026-07 §1.5 (`Eq<Float>` emission); Modules §4/§11 (the head's visibility slot, ESM emission).
 
 Written for a future implementation session against the existing `hexc` architecture: Algorithm J, union-find tyvars, dictionary passing, whole-program compilation, readable-JS emission with `.d.ts`, `@hexagon/runtime`.
@@ -127,9 +127,9 @@ The base-name generic edition is emitted **iff** there exists at least one **com
 1. for every `vi` and every `K ∈ C(vi)`, evidence for `K` at `Ti` is **publicly obtainable**, and
 2. where the function has exactly one constrained variable, the type the assignment gives that variable is non-fundamental.
 
-*Publicly obtainable* means there is a public **evidence expression** for it: a public handle per the exported-dictionaries public-exposure rule (constraint publicly nameable; `Ti`'s constructors publicly nameable; every signature component of the handle/factory public; the lawful instance present in the compiled graph), or a public factory applied to inputs that are themselves recursively publicly obtainable — e.g. `Vector.show(Show.string)` is the obtainable evidence for `Show` at `Vector(String)`.
+*Publicly obtainable* means there is a public **evidence expression** for it: a public handle per the exported-dictionaries public-evidence closure (FFI Part 9 §5), or a public factory applied to inputs that are themselves recursively publicly obtainable — e.g. `showVector(showString)` is the obtainable evidence for `Show` at `Vector(String)`.
 
-- **Completeness is load-bearing.** The generic function requires evidence for *every* constrained variable; if any variable's constraints have no publicly obtainable evidence at *any* public type — fundamental or not — no JavaScript caller could lawfully call the edition, and it is not emitted. For ordinary prelude-constraint functions (`plus<a: Num>`) this rule coincides exactly with "some public non-fundamental instance exists", because fundamental evidence for prelude constraints is constraint-owned and public; the completeness condition matters only for multi-variable and user-constraint cases (§17.1).
+- **Completeness is load-bearing.** The generic function requires evidence for *every* constrained variable; if any variable's constraints have no publicly obtainable evidence at *any* public type — fundamental or not — no JavaScript caller could lawfully call the edition, and it is not emitted. For ordinary prelude-constraint functions (`plus<a: Num>`) this rule coincides exactly with "some public non-fundamental instance exists", because fundamental evidence for prelude constraints is public (FFI Part 9 §3); the completeness condition matters only for multi-variable and user-constraint cases (§17.1).
 - **Clause 2 is about the specializations, so it binds only an export with one constrained variable.** Such an export's named specializations (§3.2) are its entry points at the fundamental types its candidates admit, and the generic edition adds the non-fundamental ones; the clause binds it at a fundamental type outside its candidates too (§3.2 step 2). An export with two or more constrained variables has no specializations, so a complete assignment of fundamental types is a lawful call nothing else serves, and it triggers the edition: `shift<a: Bitwise, n: Integral>` has one at `(Int, Int)` (§13.4, test (l)). Where each of such an export's variables has a fundamental type honoring all of that variable's constraints, and those constraints are prelude constraints, their public handles complete an assignment (FFI Part 9 §3, §5), so the edition is emitted.
 - **Private types and internal call sites never cause the edition to appear** (§5). Conversely, a qualifying public assignment causes it to appear **even if no Hexagon source instantiates `f` at those types** — JavaScript callers sit outside Hexagon call-site analysis.
 - Adding the public instance that first completes a qualifying assignment adds the base-name export: an **additive ABI change** (§9). Removing the evidence that last sustains one removes it: breaking.
@@ -192,7 +192,7 @@ export let plus<a: Num>(x: a, y: a): a = x + y
 --        rename one of the exports
 ```
 
-Two **generated** names colliding (two eligible exports whose expansions produce the same identifier) is equally a hard error, naming both originating declarations and their type tuples *(normative clarification — see §13.1)*. **No silent mangling, numeric suffixing, or winner-by-source-order rule is permitted for ABI names** (rejected alternative §11.3). The fix is always a source rename, stated in the diagnostic.
+Two **generated** names colliding (two eligible exports whose expansions produce the same identifier) is equally a hard error, naming both originating declarations and their type tuples *(normative clarification — see §13.1)*. **No silent mangling, numeric suffixing, or winner-by-source-order rule is permitted for ABI names** (rejected alternative §11.3). The fix is always a source rename, stated in the diagnostic. A specialization named as a public dictionary handle of its module (`areaInt`, from `export let area<a: Area>` beside `honor Area<Int>`) is FFI Part 9 §3.3's hard error, fixed by renaming the source export.
 
 ---
 
@@ -226,13 +226,13 @@ export function plusBigInt(x, y) {
 }
 ```
 
-If (and only if) a public non-fundamental `Num` instance exists — public `Rat` plus public `Rat.num` — the module additionally exports the §4.2 generic edition. JavaScript sees:
+If (and only if) a public non-fundamental `Num` instance exists — public `Rat` plus its public handle `numRat` — the module additionally exports the §4.2 generic edition. JavaScript sees:
 
 ```ts
 plusInt(10, 20);
 plusFloat(1.5, 2.5);
 plusBigInt(10n, 20n);
-plus(half, third, Rat.num);      // only with the public Rat evidence in the graph
+plus(half, third, numRat);       // only with the public Rat evidence in the graph
 ```
 
 ---
@@ -297,7 +297,7 @@ Admitting `Date`, `Array`, `Nullable`, or "anything small/native" to the set by 
 
 ### 11.2 Specializations as wrappers over the generic edition
 
-`plusInt = (x, y) => plus(x, y, Signed.int)`. Rejected: reintroduces dictionary dispatch on exactly the entry points whose reason to exist is its absence; also couples the specializations' existence to the generic edition's (which is conditional). Fragment sharing that preserves direct emission remains permitted (§8.2).
+`plusInt = (x, y) => plus(x, y, numInt)`. Rejected: reintroduces dictionary dispatch on exactly the entry points whose reason to exist is its absence; also couples the specializations' existence to the generic edition's (which is conditional). Fragment sharing that preserves direct emission remains permitted (§8.2).
 
 ### 11.3 Silent collision handling
 
@@ -356,7 +356,7 @@ Three gaps in the proto-note required rules to make the algorithms total; each i
 ### 13.2 Contradictions with landed specs, recorded — not resolved here
 
 1. **Constraints §6.4's former blanket claim** that nothing constraint-shaped appears in `.d.ts` is refined by FFI Part 9: generic editions expose evidence parameters and public instances expose handles/factories; monomorphic exports and Hexagon source remain dictionary-free. The refinement has been applied to Constraints §6.4.
-2. **Modules §11.5's former plumbing-only claim** is likewise refined: public handles/factories (`Rat.signed`, `Vector.show`) are stable generated exports independent of current consumption under Part 9's public-evidence closure. The refinement has been applied to Modules §11.5.
+2. **Modules §11.5's former plumbing-only claim** is likewise refined: public handles/factories (`signedRat`, `showVector`) are stable generated exports independent of current consumption under Part 9's public-evidence closure. The refinement has been applied to Modules §11.5.
 3. **Constraints §6.1's former leading-parameter convention** for internal dictionary passing is superseded by FFI Part 9's trailing maximal-evidence suffix. Constraints §6.1 now records that refinement; this document merely depends on it for §4.2.
 
 ### 13.3 Deferred edge
@@ -365,7 +365,7 @@ Exported constrained-polymorphic **non-function values**, should generalization 
 
 ### 13.4 Fundamental evidence alone triggers the generic edition of an export with two or more constrained variables
 
-§4.1's clause 2 asks for a non-fundamental component only of an export with one constrained variable, whose specializations already serve the fundamental types. An export with two or more constrained variables has no specializations (§3.2), so for it a complete assignment of fundamental types is enough. In the prelude, `Integral` is honored only at `Nat`, `Int` and `BigInt`, and `Bitwise` only at `Int` and `BigInt`, so a program that adds no public instance of either has no non-fundamental evidence for `export let shift<a: Bitwise, n: Integral>(x: a, by: n): a`. Its generic edition is triggered by `(Int, Int)`, with `Bitwise.int` and `Integral.int`, and is its JavaScript entry point. Without it, `shift` would have no JavaScript entry point although every dictionary a call needs is public. §11.8's standard, that no edition is emitted without a lawful complete call (§17.1), still holds: completeness binds every export, and only the non-fundamental condition is lifted. Acceptance test (l) pins the case.
+§4.1's clause 2 asks for a non-fundamental component only of an export with one constrained variable, whose specializations already serve the fundamental types. An export with two or more constrained variables has no specializations (§3.2), so for it a complete assignment of fundamental types is enough. In the prelude, `Integral` is honored only at `Nat`, `Int` and `BigInt`, and `Bitwise` only at `Int` and `BigInt`, so a program that adds no public instance of either has no non-fundamental evidence for `export let shift<a: Bitwise, n: Integral>(x: a, by: n): a`. Its generic edition is triggered by `(Int, Int)`, with `bitwiseInt` and `integralInt`, and is its JavaScript entry point. Without it, `shift` would have no JavaScript entry point although every dictionary a call needs is public. §11.8's standard, that no edition is emitted without a lawful complete call (§17.1), still holds: completeness binds every export, and only the non-fundamental condition is lifted. Acceptance test (l) pins the case.
 
 ---
 
@@ -445,7 +445,7 @@ let internal = plus(20, 22) -- emits: const internal = 20 + 22;
 export let combine<a: Show, b: Eq>(x: a, y: b): String = ...
 -- No combineIntInt, combineIntString, ... is exported or declared.
 -- Publicly obtainable Show and Eq evidence exists (fundamental handles such as
--- Show.int and Eq.string complete an assignment, §4.1), so the generic edition
+-- showInt and eqString complete an assignment, §4.1), so the generic edition
 -- is the foreign entry point:
 --   export declare function combine<a, b>(x: a, y: b, showA: Show.Dictionary<a>,
 --                                         eqB: Eq.Dictionary<b>): string;
@@ -486,14 +486,14 @@ export let heaviest<a: Weighty>(xs: Vector(a)): Option(a) = ...
 -- (k) Trigger completeness: one uncallable variable blocks the edition (§17.1)
 export constraint Weighty<a> = weight(x: a) -> Float -- no fundamental instances
 export let describe<a: Show, b: Weighty>(x: a, y: b): String = ...
--- Publicly obtainable Show evidence exists (e.g. Show.int); but with no
+-- Publicly obtainable Show evidence exists (e.g. showInt); but with no
 -- publicly obtainable Weighty evidence for ANY public type, no complete
 -- assignment exists → no `describe` generic edition. (Specializations: none
 -- either — it has two constrained variables (§3.2) — so this export has no
 -- foreign entry points, per §3.4.)
 export record Grams = { n: Float }
 honor Weighty<Grams> = ... -- public type, lawful instance
--- Now complete assignments exist (e.g. a=Int via Show.int, b=Grams via its
+-- Now complete assignments exist (e.g. a=Int via showInt, b=Grams via its
 -- public Weighty handle, FFI Part 9 §3) → the `describe` generic edition
 -- appears. Additive.
 
@@ -501,7 +501,7 @@ honor Weighty<Grams> = ... -- public type, lawful instance
 export let shift<a: Bitwise, n: Integral>(x: a, by: n): a = ...
 -- No specializations (§3.2). No public non-fundamental Bitwise or Integral
 -- instance is in the graph, but (a=Int, n=Int) is a complete assignment of public
--- evidence (Bitwise.int, Integral.int), so §4.1 triggers the generic edition:
+-- evidence (bitwiseInt, integralInt), so §4.1 triggers the generic edition:
 --   export declare function shift<a, n>(x: a, by: n, bitwiseA: Bitwise.Dictionary<a>,
 --                                       integralN: Integral.Dictionary<n>): a;
 -- `shift` is not a zero-entry-point export (§3.4).
@@ -517,7 +517,7 @@ Applied **in place** above; the corrected section is marked. §17.1 and §17.2 c
 ### 17.1 Algorithm G: the trigger requires a complete evidence assignment (§4.1 corrected)
 
 - **Defect:** §4.1 originally triggered the generic edition when *any one* constrained variable had usable public non-fundamental evidence, asserting the other variables could never block because fundamental dictionaries are public. The assertion is false for user constraints: in `combine<a: CustomA, b: CustomB>` with public non-fundamental `CustomA` evidence but no publicly obtainable `CustomB` dictionary for **any** type (a user constraint need not have fundamental instances at all), the emitted edition would require evidence no JavaScript caller can lawfully obtain — exactly the dead, misleading entry point §11.7 rejects the unconditional edition for.
-- **Origin:** over-generalizing from the prelude constraints, whose fundamental handles are constraint-owned and always public; "always dischargeable" was true of `Signed`/`Eq`/`Show` and silently universalized to all constraints.
+- **Origin:** over-generalizing from the prelude constraints, whose fundamental handles are always public; "always dischargeable" was true of `Signed`/`Eq`/`Show` and silently universalized to all constraints.
 - **Correction:** the trigger is existence of at least one **complete, publicly obtainable evidence assignment for all constrained variables, with at least one non-fundamental component** (§4.1). For single-variable prelude-constraint exports this coincides exactly with the previous reading; only multi-variable and user-constraint cases change — from emitting an uncallable export to emitting nothing. Acceptance test (k) pins the case.
 - **Rejected alternative (do not relitigate):** the per-variable trigger ("any one variable has public non-fundamental evidence"), and any variant that can emit a generic edition lacking a lawful complete call — both fail §11.7's own honesty standard.
 - **Credit:** Sol.
@@ -539,7 +539,7 @@ Applied **in place** above; the corrected section is marked. §17.1 and §17.2 c
 
 ### 17.4 Fundamental evidence counts for an export with two or more constrained variables (2026-11-02; §1, §4.1 revised; §13.4 restated; §9, §11.8, §16 (e), (k), (l) amended)
 
-- **Finding:** under the one-variable rule (§17.3), an export with two or more constrained variables has no specializations. Read for every export, §4.1's clause 2 then left `shift<a: Bitwise, n: Integral>`, in a program adding no public `Bitwise` or `Integral` instance, with no JavaScript entry point at all, although `Bitwise.int` and `Integral.int` are public and complete a lawful call.
+- **Finding:** under the one-variable rule (§17.3), an export with two or more constrained variables has no specializations. Read for every export, §4.1's clause 2 then left `shift<a: Bitwise, n: Integral>`, in a program adding no public `Bitwise` or `Integral` instance, with no JavaScript entry point at all, although `bitwiseInt` and `integralInt` are public and complete a lawful call.
 - **Origin:** clause 2 was written when every fundamental assignment had a specialization, to make the generic edition add only what the specializations did not cover. §17.3 removed the specializations of such exports and left the clause reading as before.
 - **Correction:** ruled by James on 2026-11-02. Clause 2 binds only an export with one constrained variable. For an export with two or more, any complete publicly obtainable assignment triggers the edition. Completeness (§17.1) binds every export.
 - **Rejected alternative (do not relitigate):** keeping clause 2 for every export, which leaves such an export with no foreign entry point while every dictionary a call needs is public; §3.4's visibility obligations would report the gap without closing it.

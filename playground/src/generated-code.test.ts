@@ -7,6 +7,7 @@ import {
   EXPORTS_UNDECLARED_NOTE,
   formatEditionLabel,
   formatExportLabel,
+  formatUnpublishedHandles,
   generatedSectionsPanel,
   renderGeneratedCodeView,
 } from "./generated-code";
@@ -273,6 +274,58 @@ describe("generatedSectionsPanel", () => {
     expect(face.bytes).toBeGreaterThan(face.endOffset - face.startOffset);
     expect(formatExportLabel(panel.exports[0]!)).toContain("148 B .d.ts");
     expect(formatEditionLabel(panel.exports[0]!.editions[0]!)).toContain("148 B .d.ts");
+  });
+});
+
+/**
+ * FFI Part 9 §3's report beside §3.4's: the instances that would publish a
+ * public handle and do not, one line each, in plain words.
+ */
+describe("formatUnpublishedHandles", () => {
+  test("says nothing where every qualifying instance published its handle", () => {
+    expect(formatUnpublishedHandles([])).toBeUndefined();
+  });
+
+  test("one line per instance: the would-be name, the instance, and why", () => {
+    expect(formatUnpublishedHandles([
+      { name: "partsBox", instance: "Parts<Box>", reason: "withheld", cause: "Parts" },
+      { name: "moreRowsBox", instance: "MoreRows<Box>", reason: "withheld", cause: "Rows" },
+      { name: "describeBox", instance: "Describe<A.Box>", reason: "tie", with: ["Describe<B.Box>"] },
+      { name: "loudBox", instance: "Loud<A.Box>", reason: "base", with: ["Describe<A.Box>"], module: "Lib" },
+      { name: "loudIntBox", instance: "Loud<IntBox>", reason: "base", with: ["Tag<IntBox>"] },
+      { name: "prettyBool", instance: "Pretty<Bool>", reason: "base", with: ["Show<Bool>"], builtIn: true },
+    ])).toBe([
+      "No public handle partsBox for Parts<Box>: its constraint's members use Seq/Array/JsMap/JsSet, " +
+        "which cannot be published yet",
+      "No public handle moreRowsBox for MoreRows<Box>: its base constraint Rows's members use " +
+        "Seq/Array/JsMap/JsSet, which cannot be published yet",
+      "No public handle describeBox for Describe<A.Box>: shares its name with Describe<B.Box>",
+      "No public handle loudBox for Loud<A.Box>: its base instance Describe<A.Box> in Lib has no public handle",
+      "No public handle loudIntBox for Loud<IntBox>: its base instance Tag<IntBox> has no public handle",
+      "No public handle prettyBool for Pretty<Bool>: its base instance Show<Bool> is built by the compiler " +
+        "here, not held as a public handle",
+    ].join("\n"));
+  });
+
+  test("each line names its module where the buffer declares several", () => {
+    expect(formatUnpublishedHandles([
+      { name: "describeBox", instance: "Describe<A.Box>", reason: "tie", with: ["Describe<B.Box>"], inModule: "Lib" },
+      { name: "partsBox", instance: "Parts<Box>", reason: "withheld", cause: "Parts", inModule: "Main" },
+    ])).toBe([
+      "Lib: No public handle describeBox for Describe<A.Box>: shares its name with Describe<B.Box>",
+      "Main: No public handle partsBox for Parts<Box>: its constraint's members use Seq/Array/JsMap/JsSet, " +
+        "which cannot be published yet",
+    ].join("\n"));
+  });
+
+  test("the panel has content for the report alone", () => {
+    const panel = generatedSectionsPanel([], [], [], [
+      { name: "partsBox", instance: "Parts<Box>", reason: "withheld" },
+    ]);
+    expect(panel.exports).toEqual([]);
+    expect(panel.zeroEntryPointNote).toBeUndefined();
+    expect(panel.unpublishedHandleNote).toContain("No public handle partsBox for Parts<Box>");
+    expect(panel.hasContent).toBe(true);
   });
 });
 

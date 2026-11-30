@@ -189,6 +189,34 @@ export interface GeneratedSection {
   readonly bytes: number;
 }
 
+/** One `Declarations.unpublishedHandles` entry. */
+export interface UnpublishedHandle {
+  /** The handle the instance would have published, e.g. `describeBox`. */
+  readonly name: string;
+  /** The instance, as `Describe<Box>`. */
+  readonly instance: string;
+  /**
+   * `withheld`: a member of its constraint, or of a base, names `Seq`,
+   * `Array`, `JsMap` or `JsSet` (withheld until #992). `tie`: another instance
+   * of this module would publish the same name, and no rename need exist, so
+   * neither does. `base`: a base slot does not hold a public handle — the base
+   * instance published none (here or in its own module), or the slot holds a
+   * dictionary the compiler builds here (`builtIn`).
+   */
+  readonly reason: "withheld" | "tie" | "base";
+  /** For `tie`, the other instances; for `base`, the base instance. */
+  readonly with?: readonly string[];
+  /**
+   * For `withheld`: the constraint whose members name `Seq`, `Array`, `JsMap`
+   * or `JsSet` — the instance's own, or the base it is withheld through.
+   */
+  readonly cause?: string;
+  /** For `base`: the base instance's module, where it is another module's. */
+  readonly module?: string;
+  /** For `base`: the slot holds a dictionary the compiler builds here, such as `Show<Bool>`'s. */
+  readonly builtIn?: true;
+}
+
 export interface Declarations extends Output {
   readonly kind: "Declarations";
   /**
@@ -238,6 +266,13 @@ export interface Declarations extends Output {
    * listed; in particular private declarations never are.
    */
   readonly zeroEntryPointExports: readonly string[];
+  /**
+   * The ground instances that would publish a handle (FFI Part 9 §3) but do
+   * not, and why — the build report's line for each, beside §3.4's list
+   * above. Silent omissions (a sealed constraint, a private head, a
+   * parameterized instance) are not listed: those are the rule, not an event.
+   */
+  readonly unpublishedHandles: readonly UnpublishedHandle[];
   /**
    * Whether this file imports the program's runtime declaration module — true
    * exactly when a `Hex.*` face was rendered into it (FFI Part 1 §8.3

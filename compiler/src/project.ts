@@ -46,8 +46,12 @@ import {
   emitJavaScript,
   emittedModuleSpecifier,
   constraintHomeKey,
+  type DictionaryHandlePlan,
+  type DictionaryHandleTable,
   type NominalHome,
   nominalHomeKey,
+  planDictionaryHandles,
+  recordDictionaryHandles,
   runtimeDeclarationsText,
   runtimeGlobalsText,
   RUNTIME_DECLARATIONS_STEM,
@@ -56,9 +60,11 @@ import {
 import {
   fundamentalInstancesOf,
   fundamentalSeatsOf,
+  planFundamentalSpecializations,
   preludeBoolUnion,
   type FundamentalInstances,
   type FundamentalType,
+  type SpecializationPlan,
 } from "./passes/emitter/specializations.js";
 import type { ModuleImport, PreludeImport } from "./passes/resolver/resolver.js";
 import type { RuntimeLocations } from "./passes/emitter/emitter.js";
@@ -137,6 +143,13 @@ export interface CompiledModule {
    * options also adds the `JavaScript.copyDemands` its re-emissions report.
    */
   readonly copyDemand: ReadonlyMap<string, readonly (readonly FundamentalType[])[]>;
+  /**
+   * Which of this module's instances publish a public handle (FFI Part 9 §3),
+   * carried for `runtimes`' reason: the plan reads other modules' answers, so
+   * a host that re-emits this module (the Playground) passes it back rather
+   * than emitting a JavaScript pane without the handles that ship.
+   */
+  readonly dictionaryHandles: DictionaryHandlePlan;
 }
 
 /** One explicitly selected source file and the modules it contributes. */
@@ -154,7 +167,7 @@ export interface CompiledRoot {
  */
 type CheckedModule = Omit<
   CompiledModule,
-  "javascript" | "declarations" | "dataOnlyHomes" | "copyDemand"
+  "javascript" | "declarations" | "dataOnlyHomes" | "copyDemand" | "dictionaryHandles"
 >;
 
 /**
@@ -470,6 +483,12 @@ interface StandardLibrarySeat {
    * third stem costs the recomputation the cache was never promising to avoid.
    */
   readonly emission: Map<string, EmittedSeat>;
+  /**
+   * This seat's handle plan (FFI Part 9 §3). A function of the module and the
+   * seats before it, so a compile that reuses the prefix reuses it too rather
+   * than planning the standard library again on every keystroke.
+   */
+  readonly handles: DictionaryHandlePlan;
 }
 
 /**
@@ -752,6 +771,7 @@ function newStandardLibrarySeat(
     }),
     bases,
     emission: new Map<string, EmittedSeat>(),
+    handles: keep(module.dictionaryHandles),
   };
 }
 
@@ -1831,6 +1851,45 @@ export function compileProject(
   // Each module's emission options, kept for the second emission of a module
   // whose literal patterns were built (`regex.md` §8).
   const emissionOptions = new Map<string, Parameters<typeof emitJavaScript>[1]>();
+  // FFI Part 9 §3, §5: which instances publish a handle. Emission runs
+  // importers first, but a handle's base slot may hold another module's
+  // instance, so the plans are settled beforehand, dependencies first, each
+  // reading the table the modules before it filled.
+  //
+  // A reused standard-library seat brings its plan with it; any other module's
+  // Algorithm S plan is made at most once, shared with both emitters, and only
+  // asked for here where a handle survives to be checked against it.
+  const handleTable: DictionaryHandleTable = { instances: new Set(), boundary: new Map() };
+  const handlePlans = new Map<string, DictionaryHandlePlan>();
+  const specializationPlans = new Map<string, SpecializationPlan>();
+  const specializationPlanOf = (path: string, module: CheckedModule): SpecializationPlan => {
+    let plan = specializationPlans.get(path);
+    if (plan === undefined) {
+      plan = planFundamentalSpecializations(
+        module.core,
+        fundamentalSeats.get(module.name) ?? fundamentalInstances,
+      );
+      specializationPlans.set(path, plan);
+    }
+    return plan;
+  };
+  for (const path of ordered) {
+    const module = checked.get(path);
+    if (module === undefined) continue;
+    const seat = injectedSeats.get(path);
+    const plan = (seat === undefined ? undefined : reusableSeats[seat]?.handles) ??
+      planDictionaryHandles(module.core, {
+        homes: nominalHomes,
+        table: handleTable,
+        specializationNames: () => new Map(
+          specializationPlanOf(path, module).specializations.map(({ name, sourceName }) =>
+            [name, sourceName] as const
+          ),
+        ),
+      });
+    recordDictionaryHandles(handleTable, plan);
+    handlePlans.set(path, plan);
+  }
   for (const path of [...ordered].reverse()) {
     const module = checked.get(path);
     if (module === undefined) continue;
@@ -1854,8 +1913,14 @@ export function compileProject(
       if (reusedEmission === undefined) statistics.seatsEmitted += 1;
       else statistics.emissionsReused += 1;
     }
+    const dictionaryHandles = handlePlans.get(path)!;
+    const specializationPlan = reusedEmission === undefined
+      ? specializationPlanOf(path, module)
+      : undefined;
     const options = {
       exportInstanceEvidence: true,
+      dictionaryHandles,
+      ...(specializationPlan === undefined ? {} : { specializationPlan }),
       dataOnlyHomes,
       runtimes,
       runtimeGlobalsSpecifier,
@@ -1887,6 +1952,8 @@ export function compileProject(
       nominalHomes,
       modulePath: path,
       fundamentalInstances: fundamentalSeats.get(module.name) ?? fundamentalInstances,
+      dictionaryHandles,
+      ...(specializationPlan === undefined ? {} : { specializationPlan }),
     });
     emittedModules.set(path, {
       source,
@@ -1902,6 +1969,7 @@ export function compileProject(
       javascript,
       declarations,
       copyDemand: demand ?? new Map(),
+      dictionaryHandles,
     });
   }
   const regexBuilder = buildRegexLiterals(emittedModules, emissionOptions, injectedUnits, runtimeBasename, diagnostics);

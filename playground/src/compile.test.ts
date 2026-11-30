@@ -616,6 +616,50 @@ describe("compileSource", () => {
       expect(response.exportsNothing).toBe(false);
     });
 
+    /** FFI Part 9 §3: an instance that publishes no handle is listed, with why. */
+    test("lists an instance withheld from a public handle", () => {
+      const response = compileSource(43, `${MAIN}export constraint Parts<a> =\n` +
+        "    parts(x: a) -> Seq(Int)\n" +
+        "export record Box = {n: Int}\n" +
+        "honor Parts<Box> =\n" +
+        "    parts(b) = Seq.empty\n");
+
+      expect(response).toMatchObject({ kind: "compile-success", diagnostics: [] });
+      if (response.kind !== "compile-success") return;
+      expect(response.unpublishedHandles).toEqual([
+        { name: "partsBox", instance: "Parts<Box>", reason: "withheld", cause: "Parts" },
+      ]);
+    });
+
+    /** A tie can sit in a module other than the entry; each line names its module. */
+    test("gathers the report from every module the buffer declares, each with its module", () => {
+      const response = compileSource(44, "module Shapes\n\n" +
+        "export constraint Parts<a> =\n" +
+        "    parts(x: a) -> Seq(Int)\n" +
+        "export record Box = {n: Int}\n" +
+        "honor Parts<Box> =\n" +
+        "    parts(b) = Seq.empty\n" +
+        "\nend module Shapes\n\n" +
+        "module Main\n\n" +
+        "import Shapes\n" +
+        "export constraint Rows<a> =\n" +
+        "    rows(x: a, r: Array(Int)) -> Int\n" +
+        "export constraint MoreRows<a: Rows> =\n" +
+        "    more(x: a) -> Int\n" +
+        "honor Rows<Shapes.Box> =\n" +
+        "    rows(b, r) = b.n\n" +
+        "honor MoreRows<Shapes.Box> =\n" +
+        "    more(b) = 1\n");
+
+      expect(response).toMatchObject({ kind: "compile-success", diagnostics: [] });
+      if (response.kind !== "compile-success") return;
+      expect(response.unpublishedHandles).toEqual([
+        { name: "partsBox", instance: "Parts<Box>", reason: "withheld", cause: "Parts", inModule: "Shapes" },
+        { name: "rowsBox", instance: "Rows<Shapes.Box>", reason: "withheld", cause: "Rows", inModule: "Main" },
+        { name: "moreRowsBox", instance: "MoreRows<Shapes.Box>", reason: "withheld", cause: "Rows", inModule: "Main" },
+      ]);
+    });
+
     test("reports nothing at all for a module whose exports are unconstrained", () => {
       const response = compileSource(42, `${MAIN}export fun plain(x: Int): Int = x + 1\n`);
 
@@ -627,6 +671,7 @@ describe("compileSource", () => {
       expect(response.generatedJavaScript).toEqual([]);
       expect(response.generatedDeclarations).toEqual([]);
       expect(response.zeroEntryPointExports).toEqual([]);
+      expect(response.unpublishedHandles).toEqual([]);
     });
 
     /**
@@ -756,7 +801,7 @@ describe("compileSource", () => {
     // the prelude modules it names (Packages §6).
     expect(ratModule?.javascript).toContain('from "./Integral.js"');
     expect(ratModule?.javascript).toContain(
-      "const __Frac_Rat = { Signed: __Signed_Rat, divide:",
+      "const __Frac_Rat = Object.freeze({ Signed: __Signed_Rat, divide:",
     );
     expect(ratModule?.javascript).toContain("export { __Frac_Rat };");
     expect(response.types).toContainEqual(expect.objectContaining({

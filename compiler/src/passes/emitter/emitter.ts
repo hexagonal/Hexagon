@@ -63,6 +63,7 @@ import {
   type FundamentalSpecialization,
   type FundamentalType,
   type SpecializationCollision,
+  type SpecializationPlan,
   type SpecializableItem,
 } from "./specializations.js";
 import { fullModuleName, STANDARD_LIBRARY } from "../../packages.js";
@@ -393,6 +394,20 @@ export interface JavaScriptEmissionOptions {
    * module that sees the whole prelude.
    */
   readonly fundamentalInstances?: FundamentalInstances;
+  /**
+   * Which of this module's instances publish a handle (FFI Part 9 §3); see the
+   * identically-named option on `DeclarationEmissionOptions`. Each such
+   * instance's dictionary is frozen at its definition and exported a second
+   * time under its handle.
+   */
+  readonly dictionaryHandles?: DictionaryHandlePlan;
+  /**
+   * This module's Algorithm S plan, where `compileProject` already made it
+   * from these same `fundamentalInstances`: read instead of planning again.
+   * Ignored with `previewPrivateSpecializations`, which plans private
+   * editions too.
+   */
+  readonly specializationPlan?: SpecializationPlan;
   /**
    * Each prelude module's seat view of those rows, keyed by its full name
    * (`fundamentalSeatsOf`). An import of a prelude export plans that export's
@@ -918,6 +933,15 @@ export interface DeclarationEmissionOptions {
   readonly nominalHomes?: ReadonlyMap<string, NominalHome>;
   /** This module's own path, for relativizing `nominalHomes`. */
   readonly modulePath?: string;
+  /**
+   * Which of this module's instances publish a handle (FFI Part 9 §3), planned
+   * once by `compileProject` (`planDictionaryHandles`) and handed to both
+   * emitters, so the `.js` alias and the `.d.ts` declaration cannot disagree.
+   * Absent, no instance publishes one.
+   */
+  readonly dictionaryHandles?: DictionaryHandlePlan;
+  /** See the identically-named option on `JavaScriptEmissionOptions`. */
+  readonly specializationPlan?: SpecializationPlan;
   /**
    * The Algorithm S candidate rows this module's editions are planned from
    * (#679); see the identically-named option on `JavaScriptEmissionOptions` for
@@ -3166,8 +3190,11 @@ function declarationTopLevelNames(
   module: Core.Module,
   namespaceAliases: readonly string[],
   published: ReadonlySet<string>,
+  handles: DictionaryHandlePlan = NO_DICTIONARY_HANDLES,
 ): ReadonlySet<string> {
   const names = new Set<string>(namespaceAliases);
+  // FFI Part 9 §3: each public handle's `export declare const`.
+  for (const handle of handles.handles.values()) names.add(handle.name);
   for (const item of module.items) {
     switch (item.kind) {
       case "Import":
@@ -3537,6 +3564,7 @@ class JavaScriptEmitter {
   readonly #module: Core.Module;
   readonly #docs: DocIndex;
   readonly #exportInstanceEvidence: boolean;
+  readonly #handles: DictionaryHandlePlan;
   readonly #runtimes: RuntimeLocations;
   /**
    * How this module spells the runtime vocabulary (FFI Part 7 §1.2), settled in
@@ -3788,6 +3816,7 @@ class JavaScriptEmitter {
       this.#constructorSymbols.add(record.constructor.symbol);
     }
     this.#exportInstanceEvidence = options.exportInstanceEvidence ?? false;
+    this.#handles = options.dictionaryHandles ?? NO_DICTIONARY_HANDLES;
     this.#regexConstant = options.regexConstant;
     const dataOnlyHomes = options.dataOnlyHomes ?? new Set<string>();
     if (module.modulePath !== undefined) {
@@ -4057,11 +4086,14 @@ class JavaScriptEmitter {
     }
     this.#fundamentalInstances = options.fundamentalInstances;
     this.#fundamentalSeats = options.fundamentalSeats;
-    const plan = planFundamentalSpecializations(
-      module,
-      options.fundamentalInstances,
-      options.previewPrivateSpecializations ?? false,
-    );
+    const plan = options.previewPrivateSpecializations !== true &&
+        options.specializationPlan !== undefined
+      ? options.specializationPlan
+      : planFundamentalSpecializations(
+        module,
+        options.fundamentalInstances,
+        options.previewPrivateSpecializations ?? false,
+      );
     this.#specializations = plan.specializations;
     addSpecializationCollisionDiagnostics(this.#diagnostics, module, plan.collisions);
     for (const source of planOwnCopySources(module, options.fundamentalInstances)) {
@@ -5211,10 +5243,20 @@ class JavaScriptEmitter {
     // also why it is the one position where a ground application must not
     // hoist — see `#eagerEvidenceDepth`.
     this.#eagerEvidenceDepth += 1;
-    const baseEvidence = item.baseConstraints.map(({ slot, name, evidence }) => ({
-      slot,
-      rendered: this.#emitEvidence(evidence, name, item.span, localEvidence),
-    }));
+    const baseEvidence = item.baseConstraints.map((base) => {
+      // FFI Part 9 §3.4: a ground instance's slot holds its base instance's
+      // own dictionary where that instance is written here, so a handle's
+      // base slot is the base's handle — `Bool`'s pinned evidence would
+      // otherwise render a second, inline copy of `Eq<Bool>`.
+      const local = parameters.length === 0
+        ? this.#handles.localBases.get(item.dictionary)?.get(base.slot)
+        : undefined;
+      return {
+        slot: base.slot,
+        rendered: local ??
+          this.#emitEvidence(base.evidence, base.name, item.span, localEvidence),
+      };
+    });
     this.#eagerEvidenceDepth -= 1;
     if (parameters.length === 0) {
       this.#directEvidence.set(item, baseEvidence.map(({ rendered }) => rendered));
@@ -5288,6 +5330,10 @@ class JavaScriptEmitter {
     if (this.#exportInstanceEvidence) {
       this.#exportEvidence(item.dictionary, item.exportedDictionary ?? item.dictionary);
     }
+    // FFI Part 9 §3: the public handle is a second export name for the same
+    // object, beside the linkage export, and never a binding of its own.
+    const handle = parameters.length === 0 ? this.#handles.handles.get(item.dictionary) : undefined;
+    if (handle !== undefined) this.#exports.push(`export { ${item.dictionary} as ${handle.name} };`);
     // Constraints §6.1: at a **ground** instance every member's implementation
     // hoists to its own module-level binding — the instance's member seat —
     // and the record's slots reference the seats by name. That is §4.6's law
@@ -5330,7 +5376,13 @@ class JavaScriptEmitter {
     ];
     const value = `{ ${slots.join(", ")} }`;
     if (parameters.length === 0) {
-      return [...seatLines, `${prefix}const ${item.dictionary} = ${value};`];
+      // §3.4: a published dictionary is frozen where it is defined. Nothing
+      // emitted writes to a dictionary, so freezing changes no behaviour of
+      // Hexagon code; it stops a TypeScript or JavaScript caller's write.
+      const definition = handle === undefined
+        ? value
+        : `${this.#spell("Object")}.freeze(${value})`;
+      return [...seatLines, `${prefix}const ${item.dictionary} = ${definition};`];
     }
     return [
       `${prefix}const ${item.dictionary} = ${arrowParameters(parameters)} => {`,
@@ -13226,6 +13278,8 @@ class DeclarationEmitter {
   readonly #dictionaryBrands: ReadonlyMap<string, string>;
   /** The constraints whose dictionary interface this file declares, by identity. */
   readonly #published: ReadonlySet<string>;
+  /** The instances this file declares a public handle for (FFI Part 9 §3). */
+  readonly #handles: DictionaryHandlePlan;
   /** The prelude identities and runtime faces this `.d.ts` renders through. */
   readonly #faces: DeclarationFaces;
   readonly #docs: DocIndex;
@@ -13240,12 +13294,15 @@ class DeclarationEmitter {
     this.#opaqueBrands = opaqueBrandNames(module);
     const published = publishedIdentities(module, options.nominalHomes);
     this.#published = published;
-    this.#dictionaryBrands = dictionaryBrandNames(module, this.#opaqueBrands, published);
+    const handles = options.dictionaryHandles ?? NO_DICTIONARY_HANDLES;
+    this.#handles = handles;
+    this.#dictionaryBrands = dictionaryBrandNames(module, this.#opaqueBrands, published, handles);
     // Hoisted above the alias set because that set has to know which constrained
     // exports render a face at all, and this is what decides it. A pure function
     // of the module and the program's candidate rows, so it settles here as
     // readily as at the end.
-    const plan = planFundamentalSpecializations(module, options.fundamentalInstances);
+    const plan = options.specializationPlan ??
+      planFundamentalSpecializations(module, options.fundamentalInstances);
     this.#specializations = plan.specializations;
     this.#zeroEntryPointExports = plan.zeroEntryPointExports;
     // Every spelling below is settled **before** a single face is rendered, and
@@ -13273,13 +13330,14 @@ class DeclarationEmitter {
     ];
     const aliasLocals = declarationAliasPlan(
       aliases,
-      new Set([...declarationTopLevelNames(module, [], published), ...brands]),
+      new Set([...declarationTopLevelNames(module, [], published, handles), ...brands]),
     );
     const universe = new Set([
       ...declarationTopLevelNames(
         module,
         aliases.map((alias) => aliasLocals.get(alias) ?? alias),
         published,
+        handles,
       ),
       ...brands,
     ]);
@@ -13334,6 +13392,7 @@ class DeclarationEmitter {
     this.#docs = new DocIndex(module.docs);
     for (const diagnostic of module.diagnostics) this.#diagnostics.add(diagnostic);
     addSpecializationCollisionDiagnostics(this.#diagnostics, module, plan.collisions);
+    addDictionaryHandleCollisionDiagnostics(this.#diagnostics, handles);
   }
 
   emit(): Emitted.Declarations {
@@ -13410,6 +13469,22 @@ class DeclarationEmitter {
       if (item.kind === "ConstraintDeclaration") {
         if (!this.#published.has(item.identity)) continue;
         declarations.push(...this.#dictionaryInterface(item));
+        isExternalModule = true;
+        continue;
+      }
+      if (item.kind === "Honor") {
+        // FFI Part 9 §3: the instance's public handle, typed by its
+        // constraint's interface at the head's ordinary face.
+        const handle = this.#handles.handles.get(item.dictionary);
+        if (handle === undefined || item.typeParameters.length > 0) continue;
+        const namespace = this.#faces.nominals.constraint(
+          handle.constraintIdentity,
+          handle.constraintName,
+        );
+        const head = renderType(item.subject, new Map(), this.#faces, false);
+        declarations.push(
+          `export declare const ${handle.name}: ${namespace}.${DICTIONARY_INTERFACE}<${head}>;`,
+        );
         isExternalModule = true;
         continue;
       }
@@ -13710,6 +13785,7 @@ class DeclarationEmitter {
       text,
       generatedSections: generatedSections(text, this.#generatedFaces),
       zeroEntryPointExports: this.#zeroEntryPointExports,
+      unpublishedHandles: this.#handles.unpublished,
       importsRuntimeTypes: this.#faces.runtime.used,
       preludeTypeImports: [...new Set(preludeTypeLines.map(({ specifier }) => specifier))],
       mintedTypeImports: [...new Set(mintedTypeLines.map(({ specifier }) => specifier))],
@@ -13861,6 +13937,24 @@ function publishedIdentities(
   module: Core.Module,
   homes: ReadonlyMap<string, NominalHome> | undefined,
 ): ReadonlySet<string> {
+  const publishes = constraintPublishes(module, homes);
+  return new Set(
+    module.items.flatMap((item) =>
+      item.kind === "ConstraintDeclaration" && publishes(item.identity) ? [item.identity] : []
+    ),
+  );
+}
+
+/**
+ * `publishedIdentities`' question asked of any constraint, this module's or
+ * another's: whether its dictionary interface is published wherever it is
+ * declared. An instance's public handle is typed by that interface (FFI Part 9
+ * §3), so an instance of a constraint declared elsewhere asks it too.
+ */
+function constraintPublishes(
+  module: Core.Module,
+  homes: ReadonlyMap<string, NominalHome> | undefined,
+): (identity: string) => boolean {
   const own = new Map<string, Core.ConstraintItem>();
   for (const item of module.items) {
     if (item.kind === "ConstraintDeclaration") own.set(item.identity, item);
@@ -13882,7 +13976,7 @@ function publishedIdentities(
     settled.set(identity, answer);
     return answer;
   };
-  return new Set([...own.keys()].filter(publishes));
+  return publishes;
 }
 
 /** The constraints whose dictionary interface this module's `.d.ts` declares. */
@@ -13893,6 +13987,638 @@ function publishedConstraints(
   return module.items.flatMap((item) =>
     item.kind === "ConstraintDeclaration" && published.has(item.identity) ? [item] : []
   );
+}
+
+/**
+ * The program-wide facts an instance's handle depends on from **other**
+ * modules (FFI Part 9 §5), filled dependencies first by `compileProject` from
+ * each module's `DictionaryHandlePlan` (`recordDictionaryHandles`).
+ */
+export interface DictionaryHandleTable {
+  /**
+   * Every instance that publishes a handle, by the resolver's instance
+   * identity (`<fileId>:<dictionary>`, what an `InstanceImport` carries): an
+   * instance whose base slot holds one of these holds public evidence.
+   */
+  readonly instances: Set<string>;
+  /**
+   * Every constraint withheld until #992, by identity, to the name of the
+   * constraint whose members name `Seq`, `Array`, `JsMap` or `JsSet` — itself,
+   * or the base it is withheld through.
+   */
+  readonly boundary: Map<string, string>;
+}
+
+/** One instance's public handle (FFI Part 9 §3). */
+export interface DictionaryHandle {
+  /** The instance's dictionary `const`, `HonorItem.dictionary`. */
+  readonly dictionary: string;
+  /** The handle: the lowered constraint name and the head's bare name. */
+  readonly name: string;
+  readonly constraintIdentity: string;
+  /** The constraint's declared name, which its namespace is spelled after. */
+  readonly constraintName: string;
+}
+
+/** A handle name taken by something §12 makes a hard error to collide with. */
+export interface DictionaryHandleCollision {
+  readonly handle: DictionaryHandle;
+  /** The instance, as `Describe<Box>`. */
+  readonly instance: string;
+  /**
+   * `export`: a name the author wrote; `generated`: a name the compiler
+   * derives from a declaration (the exception guard, an `extern enum`'s
+   * conversions), which only renaming one of the instance's parties fixes;
+   * `specialization`: a Part 8 edition's name.
+   */
+  readonly kind: "export" | "generated" | "specialization";
+  /**
+   * The export; for `generated`, what generates the name, as the report says
+   * it; for `specialization`, the constrained export it comes from.
+   */
+  readonly other: string;
+  /**
+   * For `generated`: the declarations of this module whose rename separates the
+   * two names; empty where none does.
+   */
+  readonly renamable?: readonly string[];
+  /** For `generated`: the constraint's module, where it is another module's. */
+  readonly constraintModule?: string;
+  readonly span: Source.Span;
+  readonly otherSpan?: Source.Span;
+}
+
+/** Which instances of one module publish a handle, and what is reported. */
+export interface DictionaryHandlePlan {
+  /** By `HonorItem.dictionary`. */
+  readonly handles: ReadonlyMap<string, DictionaryHandle>;
+  readonly unpublished: readonly Emitted.UnpublishedHandle[];
+  readonly collisions: readonly DictionaryHandleCollision[];
+  /** For `DictionaryHandleTable.instances`. */
+  readonly instanceIdentities: readonly string[];
+  /** This module's own constraints for `DictionaryHandleTable.boundary`. */
+  readonly boundaryConstraints: readonly (readonly [identity: string, cause: string])[];
+  /**
+   * For each ground instance, the base slots whose structural evidence this
+   * module answers with an instance written beside it, by slot: the
+   * dictionary the slot holds (`localBaseInstance`).
+   */
+  readonly localBases: ReadonlyMap<string, ReadonlyMap<string, string>>;
+}
+
+export const NO_DICTIONARY_HANDLES: DictionaryHandlePlan = {
+  handles: new Map(),
+  unpublished: [],
+  collisions: [],
+  instanceIdentities: [],
+  boundaryConstraints: [],
+  localBases: new Map(),
+};
+
+/** Adds one module's plan to the program's table, for the modules after it. */
+export function recordDictionaryHandles(
+  table: DictionaryHandleTable,
+  plan: DictionaryHandlePlan,
+): void {
+  for (const identity of plan.instanceIdentities) table.instances.add(identity);
+  for (const [identity, cause] of plan.boundaryConstraints) table.boundary.set(identity, cause);
+}
+
+/**
+ * The ground instance a base slot holds when that instance is written in this
+ * module, or `undefined`. `baseIdentity` is the identity of the base
+ * constraint the slot is for, where it is known.
+ *
+ * Two shapes reach here. A written or derived instance's base evidence names
+ * its dictionary. The pinned `Bool`'s base evidence is structural — the
+ * checker answers a `Bool` requirement with the pin, not an instance — and in
+ * `Bool`'s own module the instance answering it is the one written beside it,
+ * so the slot holds that object rather than a second, inline copy of it (FFI
+ * Part 9 §3.4: a handle's base slot is its base's handle).
+ */
+function localBaseInstance(
+  module: Core.Module,
+  base: Core.HonorBaseConstraint,
+  baseIdentity: string | undefined,
+): Core.HonorItem | undefined {
+  const evidence = base.evidence;
+  if (evidence.kind === "Instance" && evidence.arguments.length === 0) {
+    return module.items.find((candidate): candidate is Core.HonorItem =>
+      candidate.kind === "Honor" && candidate.typeParameters.length === 0 &&
+      candidate.dictionary === evidence.dictionary
+    );
+  }
+  if (
+    evidence.kind === "Structural" && evidence.components.length === 0 && baseIdentity !== undefined
+  ) {
+    return module.items.find((candidate): candidate is Core.HonorItem =>
+      candidate.kind === "Honor" && candidate.typeParameters.length === 0 &&
+      candidate.constraintIdentity === baseIdentity && sameHead(candidate.subject, evidence.type)
+    );
+  }
+  return undefined;
+}
+
+function sameHead(left: Typed.Type, right: Typed.Type): boolean {
+  if (left.kind === "Union" && right.kind === "Union") {
+    return left.union === right.union && left.arguments.length === 0 && right.arguments.length === 0;
+  }
+  if (left.kind === "NominalRecord" && right.kind === "NominalRecord") {
+    return left.record === right.record && left.arguments.length === 0 && right.arguments.length === 0;
+  }
+  if (left.kind === "Primitive" && right.kind === "Primitive") return left.name === right.name;
+  return false;
+}
+
+/**
+ * The bare name an instance's head contributes to its handle (FFI Part 9
+ * §3.1), or `undefined` where the head takes no handle: a fundamental type, or
+ * a nominal type its home module exports — opaque included, private not. A
+ * structural head (`Unit`, a tuple, a record, `Vector` and the other
+ * collections) is stage 3's, and has none here.
+ */
+function handleHead(
+  module: Core.Module,
+  subject: Typed.Type,
+  homes: ReadonlyMap<string, NominalHome> | undefined,
+): string | undefined {
+  const exportedElsewhere = (key: string): boolean => homes?.has(key) === true;
+  switch (subject.kind) {
+    case "Primitive":
+      return subject.name;
+    case "Range":
+      return "Range";
+    case "JsValue":
+      return "JsValue";
+    case "Union": {
+      if (subject.arguments.length > 0) return undefined;
+      const own = module.items.find((item) => item.kind === "Union" && item.union === subject.union);
+      if (own !== undefined) return own.kind === "Union" && own.exported ? subject.name : undefined;
+      return exportedElsewhere(nominalHomeKey("union", Number(subject.union))) ? subject.name : undefined;
+    }
+    case "NominalRecord": {
+      if (subject.arguments.length > 0) return undefined;
+      const own = module.items.find((item) =>
+        item.kind === "RecordDeclaration" && item.record === subject.record
+      );
+      if (own !== undefined) {
+        return own.kind === "RecordDeclaration" && own.exported ? subject.name : undefined;
+      }
+      return exportedElsewhere(nominalHomeKey("record", Number(subject.record)))
+        ? subject.name
+        : undefined;
+    }
+    case "ExternType": {
+      if (subject.arguments.length > 0) return undefined;
+      for (const item of module.items) {
+        if (item.kind !== "ExternBlock") continue;
+        for (const declaration of item.declarations) {
+          if (declaration.kind === "ExternType" && declaration.externType === subject.externType) {
+            return declaration.exported ? subject.name : undefined;
+          }
+        }
+      }
+      return exportedElsewhere(nominalHomeKey("externType", Number(subject.externType)))
+        ? subject.name
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Whether a type mentions one of the shapes a public handle cannot yet carry
+ * across the boundary (#992): `Seq`, `Array`, `JsMap` or `JsSet`, anywhere.
+ */
+function namesBoundaryShape(type: Typed.Type, seq: Resolved.RecordId | undefined): boolean {
+  const walk = (current: Typed.Type): boolean => {
+    switch (current.kind) {
+      case "Array":
+      case "JsMap":
+      case "JsSet":
+        return true;
+      case "NominalRecord":
+        return (seq !== undefined && current.record === seq) || current.arguments.some(walk);
+      case "Union":
+      case "ExternType":
+        return current.arguments.some(walk);
+      case "Vector":
+      case "Set":
+      case "Node":
+        return walk(current.element);
+      case "Map":
+        return walk(current.key) || walk(current.value);
+      case "Nullable":
+        return walk(current.value);
+      case "Tuple":
+        return current.elements.some(walk);
+      case "Record":
+        return current.fields.some(({ type: field }) => walk(field));
+      case "Function":
+        return current.parameters.some(walk) || walk(current.result);
+      default:
+        return false;
+    }
+  };
+  return walk(type);
+}
+
+/**
+ * FFI Part 9 §3 and §5: which of this module's instances publish a handle,
+ * under what name, and what is reported instead.
+ *
+ * A ground instance — no type parameters, written or derived — publishes one
+ * iff (i) its constraint publishes a dictionary interface; (ii) its head is a
+ * fundamental type or one exported from its home (`handleHead`); (iii) every
+ * base instance its slots hold publishes one by this same rule; and (iv) its
+ * constraint is not withheld until #992. The handle is exported from the
+ * module the instance is written in and from nowhere else.
+ *
+ * The name is the constraint's declared name with its first letter lowered,
+ * then the head's bare name: `eqBox`, `numInt`. Two instances of this module
+ * that would share one are both left unpublished and reported, since no source
+ * rename need exist (two imported heads of one bare name); a name an explicit
+ * export or a generated specialization already takes is §12's hard error,
+ * fixed by renaming the export.
+ */
+export function planDictionaryHandles(
+  module: Core.Module,
+  options: {
+    readonly homes?: ReadonlyMap<string, NominalHome>;
+    readonly table?: DictionaryHandleTable;
+    /**
+     * The names this module's planned specializations take (Part 8), by the
+     * export each comes from; a thunk is asked only when some handle survives
+     * to be checked against them.
+     */
+    readonly specializationNames?: ReadonlyMap<string, string> | (() => ReadonlyMap<string, string>);
+  } = {},
+): DictionaryHandlePlan {
+  const { homes, table } = options;
+  const publishes = constraintPublishes(module, homes);
+  const ownConstraints = new Map<string, Core.ConstraintItem>();
+  for (const item of module.items) {
+    if (item.kind === "ConstraintDeclaration") ownConstraints.set(item.identity, item);
+  }
+  // #992: an own constraint is withheld when a member names a boundary shape
+  // or a base is withheld, wherever that base is declared.
+  const seq = module.preludeRecords.get("Seq") ??
+    module.items.find((item): item is Core.RecordItem =>
+      item.kind === "RecordDeclaration" && item.name === "Seq"
+    )?.record;
+  // The answer is the name of the constraint whose members are the cause,
+  // so the report can say which one it is; `undefined` where none is.
+  const boundarySettled = new Map<string, string | null>();
+  const withheld = (identity: string): string | undefined => {
+    const known = boundarySettled.get(identity);
+    if (known !== undefined) return known ?? undefined;
+    boundarySettled.set(identity, null);
+    const item = ownConstraints.get(identity);
+    let answer: string | undefined;
+    if (item === undefined) {
+      answer = table?.boundary.get(identity);
+    } else if (item.members.some((member) => namesBoundaryShape(member.binding.scheme.type, seq))) {
+      answer = item.name;
+    } else {
+      for (const base of item.baseConstraints) {
+        answer = withheld(base.identity);
+        if (answer !== undefined) break;
+      }
+    }
+    boundarySettled.set(identity, answer ?? null);
+    return answer;
+  };
+  const boundaryConstraints = [...ownConstraints.keys()].flatMap((identity) => {
+    const cause = withheld(identity);
+    return cause === undefined ? [] : [[identity, cause] as const];
+  });
+  const constraintName = (identity: string): string | undefined =>
+    ownConstraints.get(identity)?.name ?? homes?.get(constraintHomeKey(identity))?.name;
+  // The identity of each base constraint, by slot: an own constraint's
+  // declaration names them; one declared elsewhere carries its bases' identities
+  // in base-list order, which is the order its slots were minted in.
+  const baseIdentities = (identity: string, slots: readonly string[]): readonly (string | undefined)[] => {
+    const own = ownConstraints.get(identity);
+    if (own !== undefined) {
+      return slots.map((slot) => own.baseConstraints.find((base) => base.slot === slot)?.identity);
+    }
+    const bases = homes?.get(constraintHomeKey(identity))?.bases;
+    return slots.map((_, index) => bases?.length === slots.length ? bases[index] : undefined);
+  };
+  // Every instance this module binds under a local name it did not write,
+  // by that name: an explicit import's and the prelude's, with its home.
+  const imported = new Map<string, { readonly identity: string; readonly path?: string }>();
+  const bind = (instance: Resolved.InstanceImport): void => {
+    if (imported.has(instance.localDictionary)) return;
+    imported.set(instance.localDictionary, {
+      identity: instance.identity,
+      ...(instance.declaringPath === undefined ? {} : { path: instance.declaringPath }),
+    });
+  };
+  for (const item of module.items) {
+    if (item.kind === "Import") item.instances.forEach(bind);
+  }
+  module.preludeInstances.forEach(bind);
+  const ownHeads = new Set<string>();
+  for (const item of module.items) {
+    if (item.kind === "Union" || item.kind === "RecordDeclaration") ownHeads.add(item.name);
+    if (item.kind === "ExternBlock") {
+      for (const declaration of item.declarations) {
+        if (declaration.kind === "ExternType") ownHeads.add(declaration.localName);
+      }
+    }
+  }
+
+  interface Candidate {
+    readonly item: Core.HonorItem;
+    readonly handle: DictionaryHandle;
+    readonly instance: string;
+    readonly head: string;
+    /** This module's instances its slots hold. */
+    readonly bases: readonly Core.HonorItem[];
+    /** A slot that holds no handle whatever this module decides, and what it holds. */
+    readonly blocked?: { readonly instance: string; readonly module?: string; readonly builtIn?: true };
+  }
+  const unpublished: Emitted.UnpublishedHandle[] = [];
+  const candidates: Candidate[] = [];
+  const localBases = new Map<string, Map<string, string>>();
+  for (const item of module.items) {
+    if (item.kind !== "Honor" || item.typeParameters.length > 0) continue;
+    const identities = baseIdentities(
+      item.constraintIdentity,
+      item.baseConstraints.map(({ slot }) => slot),
+    );
+    // The slots a written-beside instance answers, for the emitter, whether
+    // or not this instance publishes.
+    item.baseConstraints.forEach((base, index) => {
+      if (base.evidence.kind !== "Structural") return;
+      const local = localBaseInstance(module, base, identities[index]);
+      if (local === undefined) return;
+      const slots = localBases.get(item.dictionary) ?? new Map<string, string>();
+      slots.set(base.slot, local.dictionary);
+      localBases.set(item.dictionary, slots);
+    });
+    if (!publishes(item.constraintIdentity)) continue;
+    const head = handleHead(module, item.subject, homes);
+    const declared = constraintName(item.constraintIdentity);
+    if (head === undefined || declared === undefined) continue;
+    const name = `${declared.charAt(0).toLowerCase()}${declared.slice(1)}${head}`;
+    const qualifier = "qualifier" in item.subject ? item.subject.qualifier : undefined;
+    const shownHead = `${qualifier === undefined ? "" : `${qualifier.alias}.`}${head}`;
+    const instance = `${declared}<${shownHead}>`;
+    const cause = withheld(item.constraintIdentity);
+    if (cause !== undefined) {
+      unpublished.push({ name, instance, reason: "withheld", cause });
+      continue;
+    }
+    const bases: Core.HonorItem[] = [];
+    let blocked: Candidate["blocked"];
+    item.baseConstraints.forEach((base, index) => {
+      const local = localBaseInstance(module, base, identities[index]);
+      if (local !== undefined) {
+        bases.push(local);
+        return;
+      }
+      const evidence = base.evidence;
+      const found = evidence.kind === "Instance" && evidence.arguments.length === 0
+        ? imported.get(evidence.dictionary)
+        : undefined;
+      if (found !== undefined && table?.instances.has(found.identity) === true) return;
+      if (blocked !== undefined) return;
+      const baseName = (identities[index] === undefined ? undefined : constraintName(identities[index]!)) ??
+        base.name;
+      const shown = `${baseName}<${shownHead}>`;
+      // Each slot that holds no handle is reported, never dropped silently: an
+      // instance in another module that published none (a tie there), or
+      // evidence the compiler builds here — the pinned `Bool`'s outside its
+      // own module — which is a dictionary of its own, not the base's handle.
+      blocked = found?.path !== undefined
+        ? { instance: shown, module: moduleNameOfPath(found.path) }
+        : evidence.kind === "Structural"
+        ? { instance: shown, builtIn: true }
+        : { instance: shown };
+    });
+    candidates.push({
+      item,
+      handle: { dictionary: item.dictionary, name, constraintIdentity: item.constraintIdentity, constraintName: declared },
+      instance,
+      head,
+      bases,
+      ...(blocked === undefined ? {} : { blocked }),
+    });
+  }
+
+  // (iii), to a fixed point: a slot holding an instance of this module holds
+  // public evidence only where that instance publishes. Every removal is
+  // reported with the base it lost.
+  const remaining = new Set(candidates);
+  const byItem = new Map(candidates.map((candidate) => [candidate.item, candidate]));
+  const settleBases = (): void => {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const candidate of remaining) {
+        if (candidate.blocked !== undefined) {
+          remaining.delete(candidate);
+          changed = true;
+          unpublished.push({
+            name: candidate.handle.name,
+            instance: candidate.instance,
+            reason: "base",
+            with: [candidate.blocked.instance],
+            ...(candidate.blocked.module === undefined ? {} : { module: candidate.blocked.module }),
+            ...(candidate.blocked.builtIn === true ? { builtIn: true as const } : {}),
+          });
+          continue;
+        }
+        const missing = candidate.bases.find((base) => {
+          const entry = byItem.get(base);
+          return entry === undefined || !remaining.has(entry);
+        });
+        if (missing === undefined) continue;
+        remaining.delete(candidate);
+        changed = true;
+        const lost = byItem.get(missing);
+        unpublished.push({
+          name: candidate.handle.name,
+          instance: candidate.instance,
+          reason: "base",
+          with: [lost?.instance ?? `${missing.constraint}<${candidate.head}>`],
+        });
+      }
+    }
+  };
+  settleBases();
+
+  // Two of this module's handles under one name: neither publishes.
+  const byName = new Map<string, Candidate[]>();
+  for (const candidate of remaining) {
+    const group = byName.get(candidate.handle.name) ?? [];
+    group.push(candidate);
+    byName.set(candidate.handle.name, group);
+  }
+  for (const group of byName.values()) {
+    if (group.length < 2) continue;
+    for (const candidate of group) {
+      remaining.delete(candidate);
+      unpublished.push({
+        name: candidate.handle.name,
+        instance: candidate.instance,
+        reason: "tie",
+        with: group.filter((other) => other !== candidate).map(({ instance }) => instance),
+      });
+    }
+  }
+
+  // §12: a name the module already publishes.
+  const exports = publicTermNames(module);
+  const collisions: DictionaryHandleCollision[] = [];
+  let specializationNames: ReadonlyMap<string, string> | undefined;
+  for (const candidate of [...remaining]) {
+    const explicit = exports.get(candidate.handle.name);
+    // Planned only when a handle survives to be checked, and at most once.
+    specializationNames ??= typeof options.specializationNames === "function"
+      ? options.specializationNames()
+      : options.specializationNames ?? new Map();
+    const specialization = specializationNames.get(candidate.handle.name);
+    if (explicit === undefined && specialization === undefined) continue;
+    remaining.delete(candidate);
+    if (explicit !== undefined) {
+      // The renames offered are exactly those that change one name and not
+      // the other. A guard's name is fixed text, so either party of the
+      // instance will do. A conversion's name is derived from its enum's: where
+      // that enum is the head, renaming it renames both names together, and
+      // only the constraint separates them; where it is another type, renaming
+      // that enum separates them too.
+      const derivedFrom = explicit.derivedFrom;
+      const renamable = [
+        ...(ownConstraints.has(candidate.handle.constraintIdentity) ? [candidate.handle.constraintName] : []),
+        ...(ownHeads.has(candidate.head) && candidate.head !== derivedFrom ? [candidate.head] : []),
+        ...(derivedFrom !== undefined && derivedFrom !== candidate.head ? [derivedFrom] : []),
+      ];
+      const home = homes?.get(constraintHomeKey(candidate.handle.constraintIdentity));
+      collisions.push({
+        handle: candidate.handle,
+        instance: candidate.instance,
+        kind: explicit.generatedBy === undefined ? "export" : "generated",
+        other: explicit.generatedBy ?? candidate.handle.name,
+        ...(explicit.generatedBy === undefined ? {} : { renamable }),
+        ...(explicit.generatedBy === undefined || ownConstraints.has(candidate.handle.constraintIdentity) ||
+            home === undefined
+          ? {}
+          : { constraintModule: moduleNameOfPath(home.path) }),
+        span: candidate.item.span,
+        otherSpan: explicit.span,
+      });
+      continue;
+    }
+    const source = module.items.find((item) =>
+      (item.kind === "Let" || item.kind === "Fun") && item.binding.name === specialization
+    );
+    collisions.push({
+      handle: candidate.handle,
+      instance: candidate.instance,
+      kind: "specialization",
+      other: specialization!,
+      span: candidate.item.span,
+      ...(source === undefined ? {} : { otherSpan: source.span }),
+    });
+  }
+  settleBases();
+
+  const published = candidates.filter((candidate) => remaining.has(candidate));
+  return {
+    handles: new Map(published.map(({ handle }) => [handle.dictionary, handle])),
+    unpublished,
+    collisions,
+    instanceIdentities: published.map(({ item }) =>
+      `${Number(module.fileId)}:${item.dictionary}`
+    ),
+    boundaryConstraints,
+    localBases,
+  };
+}
+
+/** A module's full name from its layout address (Packages §6): `/Hex/Bool.hex` is `Hex.Bool`. */
+function moduleNameOfPath(path: string): string {
+  return path.replace(/^\//u, "").replace(/\.hex$/u, "").replaceAll("/", ".");
+}
+
+/**
+ * The lowercase-capable names this module's `.js` and `.d.ts` export, with
+ * where each is declared: what a handle name may not take (FFI Part 9 §12).
+ * A name the compiler derives from a declaration carries what derives it,
+ * since the author cannot rename it directly.
+ */
+function publicTermNames(
+  module: Core.Module,
+): ReadonlyMap<
+  string,
+  { readonly span: Source.Span; readonly generatedBy?: string; readonly derivedFrom?: string }
+> {
+  const names = new Map<string, { span: Source.Span; generatedBy?: string; derivedFrom?: string }>();
+  for (const item of module.items) {
+    if ((item.kind === "Let" || item.kind === "Fun") && item.exported) {
+      names.set(item.binding.name, { span: item.span });
+    } else if (item.kind === "ExternBlock") {
+      for (const declaration of item.declarations) {
+        if (declaration.kind === "ExternType" || !declaration.exported) continue;
+        names.set(declaration.localName, { span: declaration.span });
+      }
+    } else if (item.kind === "Union" && item.exported && item.conversions !== undefined) {
+      for (const conversion of [item.conversions.fromJs, item.conversions.toJs]) {
+        names.set(conversion.name, {
+          span: item.span,
+          generatedBy: `the conversion \`${conversion.name}\` that \`extern enum ${item.name}\` generates`,
+          derivedFrom: item.name,
+        });
+      }
+    } else if (item.kind === "Exception" && item.exported) {
+      // The module's guard face (Exceptions §7.6), exported beside them.
+      names.set("isHexError", {
+        span: item.span,
+        generatedBy: "the guard `isHexError` that exporting an exception generates",
+      });
+    }
+  }
+  return names;
+}
+
+function addDictionaryHandleCollisionDiagnostics(
+  diagnostics: Diagnostics.Bag,
+  plan: DictionaryHandlePlan,
+): void {
+  for (const collision of plan.collisions) {
+    const name = collision.handle.name;
+    const handle = `the public handle \`${name}\` of instance \`${collision.instance}\``;
+    const message = collision.kind === "export"
+      ? `${handle} conflicts with exported \`${name}\`; rename \`${name}\``
+      : collision.kind === "generated"
+      ? `${handle} conflicts with ${collision.other}; ${
+        (collision.renamable ?? []).length > 0
+          ? `rename ${(collision.renamable ?? []).map((party) => `\`${party}\``).join(" or ")}`
+          : `\`${collision.handle.constraintName}\` is declared in ${
+            collision.constraintModule === undefined ? "another module" : `module \`${collision.constraintModule}\``
+          }, and no rename in this module separates the two names`
+      }`
+      : `${handle} conflicts with the specialization \`${name}\` generated from \`${collision.other}\`; rename \`${collision.other}\``;
+    diagnostics.add({
+      severity: "error",
+      message,
+      primary: collision.span,
+      ...(collision.otherSpan === undefined ? {} : {
+        labels: [{
+          span: collision.otherSpan,
+          message: collision.kind === "export"
+            ? `\`${name}\` is exported here`
+            : collision.kind === "generated"
+            ? `\`${name}\` is generated from this declaration`
+            : `\`${collision.other}\` generates \`${name}\``,
+        }],
+      }),
+    });
+  }
 }
 
 /**
@@ -13911,10 +14637,11 @@ function dictionaryBrandNames(
   module: Core.Module,
   opaque: ReadonlyMap<string, string>,
   published: ReadonlySet<string>,
+  handles: DictionaryHandlePlan,
 ): ReadonlyMap<string, string> {
   const taken = new Set([
     ...module.symbols.map(({ name }) => name),
-    ...declarationTopLevelNames(module, [], published),
+    ...declarationTopLevelNames(module, [], published, handles),
     ...opaque.values(),
   ]);
   return new Map(publishedConstraints(module, published).map((item) => {

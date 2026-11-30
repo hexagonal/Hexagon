@@ -1,4 +1,4 @@
-import type { GeneratedSection } from "./protocol";
+import type { GeneratedSection, UnpublishedHandle } from "./protocol";
 
 /** Groups editions by their originating Hexagon declaration for UI navigation. */
 export function groupGeneratedSections(
@@ -61,6 +61,8 @@ export interface ReportedExport {
 export interface GeneratedSectionsPanel {
   readonly exports: readonly ReportedExport[];
   readonly zeroEntryPointNote: string | undefined;
+  /** FFI Part 9 §3's report: one line per instance that publishes no handle. */
+  readonly unpublishedHandleNote: string | undefined;
   readonly hasContent: boolean;
 }
 
@@ -68,13 +70,17 @@ export function generatedSectionsPanel(
   javaScriptSections: readonly GeneratedSection[],
   declarationSections: readonly GeneratedSection[],
   zeroEntryPointExports: readonly string[],
+  unpublishedHandles: readonly UnpublishedHandle[] = [],
 ): GeneratedSectionsPanel {
   const exports = reportGeneratedEditions(javaScriptSections, declarationSections);
   const zeroEntryPointNote = formatZeroEntryPointExports(zeroEntryPointExports);
+  const unpublishedHandleNote = formatUnpublishedHandles(unpublishedHandles);
   return {
     exports,
     zeroEntryPointNote,
-    hasContent: exports.length > 0 || zeroEntryPointNote !== undefined,
+    unpublishedHandleNote,
+    hasContent: exports.length > 0 || zeroEntryPointNote !== undefined ||
+      unpublishedHandleNote !== undefined,
   };
 }
 
@@ -181,6 +187,44 @@ export function formatZeroEntryPointExports(
 ): string | undefined {
   if (exports.length === 0) return undefined;
   return `No JavaScript entry points: ${exports.join(", ")}`;
+}
+
+/**
+ * FFI Part 9 §3's report in plain words, one line per instance: the handle it
+ * would have published, the instance, and why it publishes none — or nothing
+ * where every instance that qualifies published its handle.
+ *
+ * Like §3.4's list it is a statement about the emitted surface, not a
+ * warning: the instance is lawful and works for Hexagon code.
+ */
+export function formatUnpublishedHandles(
+  handles: readonly UnpublishedHandle[],
+): string | undefined {
+  if (handles.length === 0) return undefined;
+  const why = (handle: UnpublishedHandle): string => {
+    const others = (handle.with ?? []).join(" and ");
+    switch (handle.reason) {
+      case "withheld":
+        // The cause may be a base the instance's constraint extends, and the
+        // line says which: the instance's own constraint's members may be fine.
+        return handle.cause === undefined || handle.instance.startsWith(`${handle.cause}<`)
+          ? "its constraint's members use Seq/Array/JsMap/JsSet, which cannot be published yet"
+          : `its base constraint ${handle.cause}'s members use Seq/Array/JsMap/JsSet, which cannot be published yet`;
+      case "tie":
+        return `shares its name with ${others}`;
+      case "base":
+        if (handle.builtIn === true) {
+          return `its base instance ${others} is built by the compiler here, not held as a public handle`;
+        }
+        return `its base instance ${others}${handle.module === undefined ? "" : ` in ${handle.module}`} has no public handle`;
+    }
+  };
+  return handles
+    .map((handle) =>
+      `${handle.inModule === undefined ? "" : `${handle.inModule}: `}` +
+      `No public handle ${handle.name} for ${handle.instance}: ${why(handle)}`
+    )
+    .join("\n");
 }
 
 /** Renders one non-semantic view over the compiler's complete JavaScript artefact. */

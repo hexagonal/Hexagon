@@ -77,10 +77,12 @@ describe("an uncontested spelling is bare on both sides", () => {
     // first-phase contestant like the dictionary (§5, as amended for #444).
     expect(lines(a, "const __Show_Crate")).toEqual([
       'const __Show_Crate_show = c => "crate " + String(c.size);',
-      "const __Show_Crate = { show: __Show_Crate_show };",
+      "const __Show_Crate = Object.freeze({ show: __Show_Crate_show });",
     ]);
     expect(lines(a, "export { __Show_Crate")).toEqual([
       "export { __Show_Crate };",
+      // FFI Part 9 §3: the public handle, an alias of the same object.
+      "export { __Show_Crate as showCrate };",
       "export { __Show_Crate_show };",
     ]);
 
@@ -210,7 +212,7 @@ describe("a contested spelling suffixes every contestant", () => {
       // `show` member under the `__Show_Ledger` stem — so it stays bare while
       // the record it fills is suffixed (§5, as amended for #444).
       'const __Show_Ledger_show = l => "b-ledger " + l.name;',
-      "const __Show_Ledger_1 = { show: __Show_Ledger_show };",
+      "const __Show_Ledger_1 = Object.freeze({ show: __Show_Ledger_show });",
     ]);
     expect(lines(b, "import { __Show_Ledger")).toEqual([
       'import { __Show_Ledger as __Show_Ledger_2 } from "./A.js";',
@@ -223,6 +225,8 @@ describe("a contested spelling suffixes every contestant", () => {
     expect(lines(b, "export { __Show_Ledger")).toEqual([
       "export { __Show_Ledger_2 };",
       "export { __Show_Ledger_1 as __Show_Ledger };",
+      // The public handle names the local binding too, and is no rank's.
+      "export { __Show_Ledger_1 as showLedger };",
       "export { __Show_Ledger_show };",
     ]);
 
@@ -290,9 +294,9 @@ describe("a contested spelling suffixes every contestant", () => {
     // instance, then the import.
     expect(lines(b, "const __Show_")).toEqual([
       'const __Show_Note_show = x => "b-note " + String(x.m);',
-      "const __Show_Note_2 = { show: __Show_Note_show };",
+      "const __Show_Note_2 = Object.freeze({ show: __Show_Note_show });",
       'const __Show_Note_1_show = x => "b-note-1 " + String(x.k);',
-      "const __Show_Note_1 = { show: __Show_Note_1_show };",
+      "const __Show_Note_1 = Object.freeze({ show: __Show_Note_1_show });",
     ]);
     expect(lines(b, "import { __Show_Note")).toEqual([
       'import { __Show_Note as __Show_Note_3 } from "./A.js";',

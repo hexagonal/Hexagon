@@ -342,8 +342,10 @@ test("makes an imported module's coherent instances available to operators", () 
   ]);
 
   expect(project.diagnostics).toEqual([]);
-  const box = project.modules[0]!;
-  const main = project.modules[1]!;
+  // By path: `Box.d.ts` declares the handles `numBox` and `signedBox` (FFI
+  // Part 9 §3), whose interfaces bring `Hex/Num` and `Hex/Signed` into the set.
+  const box = project.modules.find(({ source }) => source.path === "/box.hex")!;
+  const main = project.modules.find(({ source }) => source.path === "/main.hex")!;
   expect(box.typed.diagnostics).toEqual([]);
   expect(main.typed.diagnostics).toEqual([]);
   expect(box.javascript.text).toContain("export { __Num_Box };");
@@ -384,8 +386,8 @@ test("propagates coherent instances through the complete import graph", () => {
   ]);
 
   expect(project.diagnostics).toEqual([]);
-  const facade = project.modules[1]!;
-  const main = project.modules[2]!;
+  const facade = project.modules.find(({ source }) => source.path === "/facade.hex")!;
+  const main = project.modules.find(({ source }) => source.path === "/main.hex")!;
   expect(facade.javascript.text).toContain(
     "export { __Num_Box };",
   );

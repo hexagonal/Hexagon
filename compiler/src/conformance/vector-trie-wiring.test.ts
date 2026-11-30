@@ -183,9 +183,13 @@ describe("the import surface", () => {
     // whose `Ord` and `Num` dictionaries those functions' editions take
     // (`collection-combinators.md` §12, §13). `Eq.hex` is a `.d.ts` edge of
     // `Ord.hex`'s, whose dictionary interface names `Eq.Dictionary<a>` for its
-    // base slot (FFI Part 9 §7.1, #886).
+    // base slot (FFI Part 9 §7.1, #886). `Show.hex`, `Signed.hex`, `Hash.hex`
+    // and the other constraint modules are `.d.ts` edges of the companions'
+    // public handles, each declared at its constraint's interface (§3).
     expect(emittedPaths(files)).toEqual([
-      "/Hex/Num.hex", "/Hex/Pow.hex", "/Hex/Eq.hex", "/Hex/Ordering.hex", "/Hex/Ord.hex", "/Hex/Sign.hex",
+      "/Hex/Show.hex", "/Hex/Num.hex", "/Hex/Signed.hex", "/Hex/FromBigInt.hex", "/Hex/Frac.hex",
+      "/Hex/Pow.hex", "/Hex/Bitwise.hex", "/Hex/Eq.hex", "/Hex/Hash.hex", "/Hex/Ordering.hex",
+      "/Hex/Ord.hex", "/Hex/Sign.hex", "/Hex/Real.hex",
       "/Hex/Integral.hex", "/Hex/Int.hex", "/Hex/Nat.hex", "/Hex/Float.hex", "/Hex/BigInt.hex",
       "/Hex/Result.hex", "/Hex/Seq.hex", "/Hex/Option.hex", "/Hex/Runtime/VectorTrie.hex", "/Hex/Vector.hex",
       "/main.hex",

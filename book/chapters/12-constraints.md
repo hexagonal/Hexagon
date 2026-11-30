@@ -414,10 +414,11 @@ uses the direct operation. Integer addition remains `+`; displaying an integer r
 an ordinary conversion. Dictionary objects are plumbing for code that truly remains
 polymorphic, not a tax placed on every value.
 
-Constraints and instances do not become TypeScript interfaces or runtime classes.
-Ordinary generated `.d.ts` files describe the callable JavaScript surface; they contain
-nothing instance-shaped. The later FFI chapters handle the special choices involved in
-exporting constrained polymorphic functions.
+Constraints and instances do not become runtime classes. Generated `.d.ts` files
+describe the callable JavaScript surface: an exported constraint adds a TypeScript type
+describing its dictionary, and Hexagon may publish an instance's dictionary as a value
+that JavaScript can import. The later FFI chapters cover both, along with the special
+choices involved in exporting constrained polymorphic functions.
 
 ## Summary
 

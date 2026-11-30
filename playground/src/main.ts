@@ -32,6 +32,7 @@ import type {
   GeneratedSection,
   TypeOccurrence,
   ExecutableModule,
+  UnpublishedHandle,
 } from "./protocol";
 import { exitStatusNote, outputSegments, type OutputChunk } from "./output-pane";
 import { readSharedInput, readSharedSource, shareUrl } from "./sharing";
@@ -78,6 +79,7 @@ interface PlaygroundState {
   generatedJavaScript: readonly GeneratedSection[];
   generatedDeclarations: readonly GeneratedSection[];
   zeroEntryPointExports: readonly string[];
+  unpublishedHandles: readonly UnpublishedHandle[];
   javascriptView: string;
   declarationFile: DeclarationFileView;
   types: readonly TypeOccurrence[];
@@ -95,6 +97,7 @@ const state: PlaygroundState = {
   generatedJavaScript: [],
   generatedDeclarations: [],
   zeroEntryPointExports: [],
+  unpublishedHandles: [],
   javascriptView: "source",
   declarationFile: {
     kind: "note",
@@ -173,6 +176,7 @@ app.innerHTML = `
         <button role="tab" data-tab="types" aria-selected="false">Types</button>
         <div class="build-report" hidden>
           <span id="zero-entry-points" class="zero-entry-points" hidden></span>
+          <span id="unpublished-handles" class="zero-entry-points" hidden></span>
           <label class="js-view-control" hidden>
             <span>View</span>
             <select id="js-view-select" aria-label="JavaScript generated-code view"></select>
@@ -233,6 +237,7 @@ const buildReportPanel = requireElement<HTMLElement>(".build-report");
 const javaScriptViewControl = requireElement<HTMLElement>(".js-view-control");
 const javaScriptViewSelect = requireElement<HTMLSelectElement>("#js-view-select");
 const zeroEntryPointNote = requireElement<HTMLElement>("#zero-entry-points");
+const unpublishedHandleNote = requireElement<HTMLElement>("#unpublished-handles");
 runButton.title = "Run the most recently compiled program.";
 const tabButtons = Array.from(app.querySelectorAll<HTMLButtonElement>("[data-tab]"));
 
@@ -332,6 +337,7 @@ compilerWorker.addEventListener("message", (event: MessageEvent<CompilerMessage>
     state.generatedJavaScript = response.generatedJavaScript;
     state.generatedDeclarations = response.generatedDeclarations;
     state.zeroEntryPointExports = response.zeroEntryPointExports;
+    state.unpublishedHandles = response.unpublishedHandles;
     state.declarationFile = declarationFileView(
       response.declarationFile,
       response.exportsNothing,
@@ -350,6 +356,7 @@ compilerWorker.addEventListener("message", (event: MessageEvent<CompilerMessage>
     state.generatedJavaScript = [];
     state.generatedDeclarations = [];
     state.zeroEntryPointExports = [];
+    state.unpublishedHandles = [];
     state.declarationFile = {
       kind: "note",
       text: "No declaration file was emitted for the current source.",
@@ -379,6 +386,7 @@ function handleSourceChange(): void {
   state.generatedJavaScript = [];
   state.generatedDeclarations = [];
   state.zeroEntryPointExports = [];
+  state.unpublishedHandles = [];
   sourceEditor.publishDiagnostics([]);
   writeCurrentSource(sourceEditor.getSource());
   runButton.disabled = true;
@@ -610,6 +618,10 @@ const ZERO_ENTRY_POINT_EXPLANATION =
   "constraint would create one. They remain working Hexagon exports that " +
   "another module can import, honor the constraint for, and call.";
 
+const UNPUBLISHED_HANDLE_EXPLANATION =
+  "These instances publish no public handle for JavaScript callers, which is " +
+  "legal, not an error. They remain working instances for Hexagon code.";
+
 /**
  * The generated-sections panel — Zero-Cost Fundamental Exports §10's report, as
  * much of it as one host shows.
@@ -624,6 +636,7 @@ function renderBuildReport(): void {
     state.generatedJavaScript,
     state.generatedDeclarations,
     state.zeroEntryPointExports,
+    state.unpublishedHandles,
   );
   const visible = state.activeTab === "javascript" && report.hasContent;
   buildReportPanel.hidden = !visible;
@@ -635,6 +648,13 @@ function renderBuildReport(): void {
   zeroEntryPointNote.title = report.zeroEntryPointNote === undefined
     ? ""
     : `${report.zeroEntryPointNote}\n\n${ZERO_ENTRY_POINT_EXPLANATION}`;
+  // FFI Part 9 §3's report beside it, in the same voice: one line per instance
+  // in the title, the lines run together where the bar has room for one.
+  unpublishedHandleNote.hidden = report.unpublishedHandleNote === undefined;
+  unpublishedHandleNote.textContent = report.unpublishedHandleNote?.replaceAll("\n", "; ") ?? "";
+  unpublishedHandleNote.title = report.unpublishedHandleNote === undefined
+    ? ""
+    : `${report.unpublishedHandleNote}\n\n${UNPUBLISHED_HANDLE_EXPLANATION}`;
   javaScriptViewControl.hidden = report.exports.length === 0;
   if (!visible || report.exports.length === 0) return;
 
