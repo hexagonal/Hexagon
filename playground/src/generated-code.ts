@@ -205,7 +205,11 @@ export function formatUnpublishedHandles(
     const others = (handle.with ?? []).join(" and ");
     switch (handle.reason) {
       case "withheld":
-        return "its constraint's members use Seq/Array/JsMap/JsSet, which cannot be published yet";
+        // The cause may be a base the instance's constraint extends, and the
+        // line says which: the instance's own constraint's members may be fine.
+        return handle.cause === undefined || handle.instance.startsWith(`${handle.cause}<`)
+          ? "its constraint's members use Seq/Array/JsMap/JsSet, which cannot be published yet"
+          : `its base constraint ${handle.cause}'s members use Seq/Array/JsMap/JsSet, which cannot be published yet`;
       case "tie":
         return `shares its name with ${others}`;
       case "base":
@@ -216,7 +220,10 @@ export function formatUnpublishedHandles(
     }
   };
   return handles
-    .map((handle) => `No public handle ${handle.name} for ${handle.instance}: ${why(handle)}`)
+    .map((handle) =>
+      `${handle.inModule === undefined ? "" : `${handle.inModule}: `}` +
+      `No public handle ${handle.name} for ${handle.instance}: ${why(handle)}`
+    )
     .join("\n");
 }
 

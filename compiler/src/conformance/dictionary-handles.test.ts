@@ -379,10 +379,11 @@ describe("which instances publish", () => {
     expect(jsHandles(module.javascript.text)).toEqual(["plainBox"]);
     expect(dtsHandles(module.declarations.text)).toEqual(["plainBox"]);
     expect(module.declarations.unpublishedHandles).toEqual([
-      { name: "rowsBox", instance: "Rows<Box>", reason: "withheld" },
-      { name: "moreRowsBox", instance: "MoreRows<Box>", reason: "withheld" },
-      { name: "partsBox", instance: "Parts<Box>", reason: "withheld" },
-      { name: "keysBox", instance: "Keys<Box>", reason: "withheld" },
+      { name: "rowsBox", instance: "Rows<Box>", reason: "withheld", cause: "Rows" },
+      // Withheld through its base, and the record says which constraint is the cause.
+      { name: "moreRowsBox", instance: "MoreRows<Box>", reason: "withheld", cause: "Rows" },
+      { name: "partsBox", instance: "Parts<Box>", reason: "withheld", cause: "Parts" },
+      { name: "keysBox", instance: "Keys<Box>", reason: "withheld", cause: "Keys" },
     ]);
   });
 
@@ -628,19 +629,84 @@ describe("collisions (FFI Part 9 §12)", () => {
     }]);
   });
 
-  test("a handle named as an `extern enum`'s generated conversion names the parties the author can rename", () => {
-    const compiled = compile([main([
-      "export constraint FromJs<a> =",
-      "    fromJs(x: a) -> Int",
-      "export extern enum Mode = \"on\" as On | \"off\" as Off",
-      "honor FromJs<Mode> =",
-      "    fromJs(m) = 1",
-    ])]);
-    expect(compiled.diagnostics.map(({ severity, message }) => ({ severity, message }))).toEqual([{
-      severity: "error",
-      message: "the public handle `fromJsMode` of instance `FromJs<Mode>` conflicts with the conversion " +
-        "`fromJsMode` that `extern enum Mode` generates; rename `FromJs` or `Mode`",
-    }]);
+  /**
+   * An `extern enum`'s conversion is named after the enum, so where the enum
+   * is the instance's head, renaming it renames the conversion and the handle
+   * together: only the constraint separates the two names.
+   */
+  describe("a handle named as an `extern enum`'s generated conversion", () => {
+    const messages = (files: Files) =>
+      compile(files).diagnostics.map(({ severity, message }) => ({ severity, message }));
+
+    test("offers the constraint alone, where this module declares it", () => {
+      expect(messages([main([
+        "export constraint FromJs<a> =",
+        "    fromJs(x: a) -> Int",
+        "export extern enum Mode = \"on\" as On | \"off\" as Off",
+        "honor FromJs<Mode> =",
+        "    fromJs(m) = 1",
+      ])])).toEqual([{
+        severity: "error",
+        message: "the public handle `fromJsMode` of instance `FromJs<Mode>` conflicts with the conversion " +
+          "`fromJsMode` that `extern enum Mode` generates; rename `FromJs`",
+      }]);
+    });
+
+    test("the same for the `toJs` conversion", () => {
+      expect(messages([main([
+        "export constraint ToJs<a> =",
+        "    toJs(x: a) -> Int",
+        "export extern enum Mode = \"on\" as On | \"off\" as Off",
+        "honor ToJs<Mode> =",
+        "    toJs(m) = 1",
+      ])])).toEqual([{
+        severity: "error",
+        message: "the public handle `toJsMode` of instance `ToJs<Mode>` conflicts with the conversion " +
+          "`toJsMode` that `extern enum Mode` generates; rename `ToJs`",
+      }]);
+    });
+
+    test("says plainly that no rename here separates them, where the constraint is another module's", () => {
+      expect(messages([
+        ["/Lib.hex", ["module Lib", "export constraint FromJs<a> =", "    fromJs(x: a) -> Int"].join("\n")],
+        main([
+          "import Lib",
+          "export extern enum Mode = \"on\" as On | \"off\" as Off",
+          "honor Lib.FromJs<Mode> =",
+          "    fromJs(m) = 1",
+        ]),
+      ])).toEqual([{
+        severity: "error",
+        message: "the public handle `fromJsMode` of instance `FromJs<Mode>` conflicts with the conversion " +
+          "`fromJsMode` that `extern enum Mode` generates; `FromJs` is declared in module `Lib`, and no " +
+          "rename in this module separates the two names",
+      }]);
+    });
+
+    test("following the advice compiles, and the handle publishes", () => {
+      const module = emitted(project([main([
+        "export constraint FromJsValue<a> =",
+        "    fromJs(x: a) -> Int",
+        "export extern enum Mode = \"on\" as On | \"off\" as Off",
+        "honor FromJsValue<Mode> =",
+        "    fromJs(m) = 1",
+      ])]));
+      expect(jsHandles(module.javascript.text)).toEqual(["fromJsValueMode"]);
+      expect(module.javascript.text).toContain("export { fromJsMode };");
+    });
+
+    test("renaming the enum would not: the two names move together", () => {
+      expect(messages([main([
+        "export constraint FromJs<a> =",
+        "    fromJs(x: a) -> Int",
+        "export extern enum Mode2 = \"on\" as On | \"off\" as Off",
+        "honor FromJs<Mode2> =",
+        "    fromJs(m) = 1",
+      ])]).map(({ message }) => message)).toEqual([
+        "the public handle `fromJsMode2` of instance `FromJs<Mode2>` conflicts with the conversion " +
+          "`fromJsMode2` that `extern enum Mode2` generates; rename `FromJs`",
+      ]);
+    });
   });
 
   test("two handles of one name with no local rename publish neither, and are reported", () => {

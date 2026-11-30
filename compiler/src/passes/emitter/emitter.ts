@@ -14002,10 +14002,11 @@ export interface DictionaryHandleTable {
    */
   readonly instances: Set<string>;
   /**
-   * Every constraint withheld until #992, by identity: a member names `Seq`,
-   * `Array`, `JsMap` or `JsSet`, or a base is withheld.
+   * Every constraint withheld until #992, by identity, to the name of the
+   * constraint whose members name `Seq`, `Array`, `JsMap` or `JsSet` — itself,
+   * or the base it is withheld through.
    */
-  readonly boundary: Set<string>;
+  readonly boundary: Map<string, string>;
 }
 
 /** One instance's public handle (FFI Part 9 §3). */
@@ -14036,8 +14037,13 @@ export interface DictionaryHandleCollision {
    * it; for `specialization`, the constrained export it comes from.
    */
   readonly other: string;
-  /** For `generated`: the instance's parties this module declares, which it may rename. */
+  /**
+   * For `generated`: the declarations of this module whose rename separates the
+   * two names; empty where none does.
+   */
   readonly renamable?: readonly string[];
+  /** For `generated`: the constraint's module, where it is another module's. */
+  readonly constraintModule?: string;
   readonly span: Source.Span;
   readonly otherSpan?: Source.Span;
 }
@@ -14051,7 +14057,7 @@ export interface DictionaryHandlePlan {
   /** For `DictionaryHandleTable.instances`. */
   readonly instanceIdentities: readonly string[];
   /** This module's own constraints for `DictionaryHandleTable.boundary`. */
-  readonly boundaryConstraints: readonly string[];
+  readonly boundaryConstraints: readonly (readonly [identity: string, cause: string])[];
   /**
    * For each ground instance, the base slots whose structural evidence this
    * module answers with an instance written beside it, by slot: the
@@ -14075,7 +14081,7 @@ export function recordDictionaryHandles(
   plan: DictionaryHandlePlan,
 ): void {
   for (const identity of plan.instanceIdentities) table.instances.add(identity);
-  for (const identity of plan.boundaryConstraints) table.boundary.add(identity);
+  for (const [identity, cause] of plan.boundaryConstraints) table.boundary.set(identity, cause);
 }
 
 /**
@@ -14261,20 +14267,32 @@ export function planDictionaryHandles(
     module.items.find((item): item is Core.RecordItem =>
       item.kind === "RecordDeclaration" && item.name === "Seq"
     )?.record;
-  const boundarySettled = new Map<string, boolean>();
-  const withheld = (identity: string): boolean => {
+  // The answer is the name of the constraint whose members are the cause,
+  // so the report can say which one it is; `undefined` where none is.
+  const boundarySettled = new Map<string, string | null>();
+  const withheld = (identity: string): string | undefined => {
     const known = boundarySettled.get(identity);
-    if (known !== undefined) return known;
-    boundarySettled.set(identity, false);
+    if (known !== undefined) return known ?? undefined;
+    boundarySettled.set(identity, null);
     const item = ownConstraints.get(identity);
-    const answer = item === undefined
-      ? table?.boundary.has(identity) === true
-      : item.members.some((member) => namesBoundaryShape(member.binding.scheme.type, seq)) ||
-        item.baseConstraints.some((base) => withheld(base.identity));
-    boundarySettled.set(identity, answer);
+    let answer: string | undefined;
+    if (item === undefined) {
+      answer = table?.boundary.get(identity);
+    } else if (item.members.some((member) => namesBoundaryShape(member.binding.scheme.type, seq))) {
+      answer = item.name;
+    } else {
+      for (const base of item.baseConstraints) {
+        answer = withheld(base.identity);
+        if (answer !== undefined) break;
+      }
+    }
+    boundarySettled.set(identity, answer ?? null);
     return answer;
   };
-  const boundaryConstraints = [...ownConstraints.keys()].filter(withheld);
+  const boundaryConstraints = [...ownConstraints.keys()].flatMap((identity) => {
+    const cause = withheld(identity);
+    return cause === undefined ? [] : [[identity, cause] as const];
+  });
   const constraintName = (identity: string): string | undefined =>
     ownConstraints.get(identity)?.name ?? homes?.get(constraintHomeKey(identity))?.name;
   // The identity of each base constraint, by slot: an own constraint's
@@ -14349,8 +14367,9 @@ export function planDictionaryHandles(
     const qualifier = "qualifier" in item.subject ? item.subject.qualifier : undefined;
     const shownHead = `${qualifier === undefined ? "" : `${qualifier.alias}.`}${head}`;
     const instance = `${declared}<${shownHead}>`;
-    if (withheld(item.constraintIdentity)) {
-      unpublished.push({ name, instance, reason: "withheld" });
+    const cause = withheld(item.constraintIdentity);
+    if (cause !== undefined) {
+      unpublished.push({ name, instance, reason: "withheld", cause });
       continue;
     }
     const bases: Core.HonorItem[] = [];
@@ -14466,16 +14485,29 @@ export function planDictionaryHandles(
     if (explicit === undefined && specialization === undefined) continue;
     remaining.delete(candidate);
     if (explicit !== undefined) {
+      // The renames offered are exactly those that change one name and not
+      // the other. A guard's name is fixed text, so either party of the
+      // instance will do. A conversion's name is derived from its enum's: where
+      // that enum is the head, renaming it renames both names together, and
+      // only the constraint separates them; where it is another type, renaming
+      // that enum separates them too.
+      const derivedFrom = explicit.derivedFrom;
       const renamable = [
         ...(ownConstraints.has(candidate.handle.constraintIdentity) ? [candidate.handle.constraintName] : []),
-        ...(ownHeads.has(candidate.head) ? [candidate.head] : []),
+        ...(ownHeads.has(candidate.head) && candidate.head !== derivedFrom ? [candidate.head] : []),
+        ...(derivedFrom !== undefined && derivedFrom !== candidate.head ? [derivedFrom] : []),
       ];
+      const home = homes?.get(constraintHomeKey(candidate.handle.constraintIdentity));
       collisions.push({
         handle: candidate.handle,
         instance: candidate.instance,
         kind: explicit.generatedBy === undefined ? "export" : "generated",
         other: explicit.generatedBy ?? candidate.handle.name,
         ...(explicit.generatedBy === undefined ? {} : { renamable }),
+        ...(explicit.generatedBy === undefined || ownConstraints.has(candidate.handle.constraintIdentity) ||
+            home === undefined
+          ? {}
+          : { constraintModule: moduleNameOfPath(home.path) }),
         span: candidate.item.span,
         otherSpan: explicit.span,
       });
@@ -14521,8 +14553,11 @@ function moduleNameOfPath(path: string): string {
  */
 function publicTermNames(
   module: Core.Module,
-): ReadonlyMap<string, { readonly span: Source.Span; readonly generatedBy?: string }> {
-  const names = new Map<string, { span: Source.Span; generatedBy?: string }>();
+): ReadonlyMap<
+  string,
+  { readonly span: Source.Span; readonly generatedBy?: string; readonly derivedFrom?: string }
+> {
+  const names = new Map<string, { span: Source.Span; generatedBy?: string; derivedFrom?: string }>();
   for (const item of module.items) {
     if ((item.kind === "Let" || item.kind === "Fun") && item.exported) {
       names.set(item.binding.name, { span: item.span });
@@ -14536,6 +14571,7 @@ function publicTermNames(
         names.set(conversion.name, {
           span: item.span,
           generatedBy: `the conversion \`${conversion.name}\` that \`extern enum ${item.name}\` generates`,
+          derivedFrom: item.name,
         });
       }
     } else if (item.kind === "Exception" && item.exported) {
@@ -14559,8 +14595,12 @@ function addDictionaryHandleCollisionDiagnostics(
     const message = collision.kind === "export"
       ? `${handle} conflicts with exported \`${name}\`; rename \`${name}\``
       : collision.kind === "generated"
-      ? `${handle} conflicts with ${collision.other}; rename ${
-        (collision.renamable ?? []).map((party) => `\`${party}\``).join(" or ")
+      ? `${handle} conflicts with ${collision.other}; ${
+        (collision.renamable ?? []).length > 0
+          ? `rename ${(collision.renamable ?? []).map((party) => `\`${party}\``).join(" or ")}`
+          : `\`${collision.handle.constraintName}\` is declared in ${
+            collision.constraintModule === undefined ? "another module" : `module \`${collision.constraintModule}\``
+          }, and no rename in this module separates the two names`
       }`
       : `${handle} conflicts with the specialization \`${name}\` generated from \`${collision.other}\`; rename \`${collision.other}\``;
     diagnostics.add({

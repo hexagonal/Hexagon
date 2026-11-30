@@ -1859,7 +1859,7 @@ export function compileProject(
   // A reused standard-library seat brings its plan with it; any other module's
   // Algorithm S plan is made at most once, shared with both emitters, and only
   // asked for here where a handle survives to be checked against it.
-  const handleTable: DictionaryHandleTable = { instances: new Set(), boundary: new Set() };
+  const handleTable: DictionaryHandleTable = { instances: new Set(), boundary: new Map() };
   const handlePlans = new Map<string, DictionaryHandlePlan>();
   const specializationPlans = new Map<string, SpecializationPlan>();
   const specializationPlanOf = (path: string, module: CheckedModule): SpecializationPlan => {

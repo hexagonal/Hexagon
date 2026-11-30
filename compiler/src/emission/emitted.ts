@@ -206,6 +206,11 @@ export interface UnpublishedHandle {
   readonly reason: "withheld" | "tie" | "base";
   /** For `tie`, the other instances; for `base`, the base instance. */
   readonly with?: readonly string[];
+  /**
+   * For `withheld`: the constraint whose members name `Seq`, `Array`, `JsMap`
+   * or `JsSet` — the instance's own, or the base it is withheld through.
+   */
+  readonly cause?: string;
   /** For `base`: the base instance's module, where it is another module's. */
   readonly module?: string;
   /** For `base`: the slot holds a dictionary the compiler builds here, such as `Show<Bool>`'s. */

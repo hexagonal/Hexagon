@@ -24,6 +24,13 @@ export interface UnpublishedHandle {
   readonly module?: string;
   /** For `base`: the slot holds a dictionary the compiler builds here. */
   readonly builtIn?: true;
+  /**
+   * For `withheld`: the constraint whose members use `Seq`, `Array`, `JsMap`
+   * or `JsSet` — the instance's own, or a base it is withheld through.
+   */
+  readonly cause?: string;
+  /** The module the instance is written in, set where the buffer declares several. */
+  readonly inModule?: string;
 }
 
 export interface PlaygroundDiagnostic {

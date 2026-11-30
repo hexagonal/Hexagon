@@ -224,9 +224,13 @@ function compileWorkspace(
     zeroEntryPointExports: main.module.declarations.zeroEntryPointExports,
     // Every module the buffer declares, not the entry alone: a tie between two
     // of a module's instances is reported where that module is.
-    unpublishedHandles: project.modules.flatMap(({ source, declarations }) =>
-      source.path === bufferPath ? declarations.unpublishedHandles : []
-    ),
+    // Each line names its module where the buffer declares more than one.
+    unpublishedHandles: ((own) =>
+      own.flatMap(({ name, declarations }) =>
+        declarations.unpublishedHandles.map((handle) =>
+          own.length > 1 ? { ...handle, inModule: name } : handle
+        )
+      ))(project.modules.filter(({ source }) => source.path === bufferPath)),
     // The shipped file itself, byte for byte (FFI Part 1 §8.3 obligation 6):
     // the text `compileProject` wrote for this module, import lines and all.
     declarationFile: main.module.declarations.text,

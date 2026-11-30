@@ -627,7 +627,36 @@ describe("compileSource", () => {
       expect(response).toMatchObject({ kind: "compile-success", diagnostics: [] });
       if (response.kind !== "compile-success") return;
       expect(response.unpublishedHandles).toEqual([
-        { name: "partsBox", instance: "Parts<Box>", reason: "withheld" },
+        { name: "partsBox", instance: "Parts<Box>", reason: "withheld", cause: "Parts" },
+      ]);
+    });
+
+    /** A tie can sit in a module other than the entry; each line names its module. */
+    test("gathers the report from every module the buffer declares, each with its module", () => {
+      const response = compileSource(44, "module Shapes\n\n" +
+        "export constraint Parts<a> =\n" +
+        "    parts(x: a) -> Seq(Int)\n" +
+        "export record Box = {n: Int}\n" +
+        "honor Parts<Box> =\n" +
+        "    parts(b) = Seq.empty\n" +
+        "\nend module Shapes\n\n" +
+        "module Main\n\n" +
+        "import Shapes\n" +
+        "export constraint Rows<a> =\n" +
+        "    rows(x: a, r: Array(Int)) -> Int\n" +
+        "export constraint MoreRows<a: Rows> =\n" +
+        "    more(x: a) -> Int\n" +
+        "honor Rows<Shapes.Box> =\n" +
+        "    rows(b, r) = b.n\n" +
+        "honor MoreRows<Shapes.Box> =\n" +
+        "    more(b) = 1\n");
+
+      expect(response).toMatchObject({ kind: "compile-success", diagnostics: [] });
+      if (response.kind !== "compile-success") return;
+      expect(response.unpublishedHandles).toEqual([
+        { name: "partsBox", instance: "Parts<Box>", reason: "withheld", cause: "Parts", inModule: "Shapes" },
+        { name: "rowsBox", instance: "Rows<Shapes.Box>", reason: "withheld", cause: "Rows", inModule: "Main" },
+        { name: "moreRowsBox", instance: "MoreRows<Shapes.Box>", reason: "withheld", cause: "Rows", inModule: "Main" },
       ]);
     });
 
