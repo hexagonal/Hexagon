@@ -180,6 +180,42 @@ describe("the structural `Ord` dictionary has its `Eq` slot", () => {
     expect(exports).toMatchObject({ k: true, kFalse: false, kNe: true, kLess: true });
   });
 
+  test("a component's hand-written `Eq` decides, not structural equality", async () => {
+    // `M`'s `Eq` and `Ord` both read the payload mod 3, so `M(1)` and `M(4)` are
+    // equal and a structural walk over the payload would say they are not. The
+    // slot is `Eq` at the same type, so it answers what `==` there does.
+    const exports = await run(
+      "union M = M(Int)\n" +
+        "honor Eq<M> =\n" +
+        "    equals(left, right) = match (left, right) with\n" +
+        "        (M(x), M(y)) => x.mod(3) == y.mod(3)\n" +
+        "honor Ord<M> =\n" +
+        "    compare(left, right) = match (left, right) with\n" +
+        "        (M(x), M(y)) => Ord.compare(x.mod(3), y.mod(3))\n" +
+        through("Ord", "M") +
+        "export let pairSame: Bool = sameM((M(1), 1), (M(4), 1))\n" +
+        "export let pairDiffer: Bool = differM((M(1), 1), (M(4), 1))\n" +
+        "export let pairDirect: Bool = (M(1), 1) == (M(4), 1)\n" +
+        "export let pairApart: Bool = sameM((M(1), 1), (M(2), 1))\n" +
+        "export let pairApartDiffer: Bool = differM((M(1), 1), (M(2), 1))\n" +
+        "export let pairApartDirect: Bool = (M(1), 1) == (M(2), 1)\n" +
+        "export let vectorSame: Bool = sameM([M(1), M(2)], [M(4), M(5)])\n" +
+        "export let vectorDiffer: Bool = differM([M(1), M(2)], [M(4), M(5)])\n" +
+        "export let vectorDirect: Bool = [M(1), M(2)] == [M(4), M(5)]\n",
+    );
+    expect(exports).toMatchObject({
+      pairSame: true,
+      pairDiffer: false,
+      pairDirect: true,
+      pairApart: false,
+      pairApartDiffer: true,
+      pairApartDirect: false,
+      vectorSame: true,
+      vectorDiffer: false,
+      vectorDirect: true,
+    });
+  });
+
   test("the hoisted literal names its `Eq` slot", () => {
     const project = compileMain(
       "module Main\n\n" +
