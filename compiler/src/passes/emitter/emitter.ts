@@ -4926,7 +4926,14 @@ class JavaScriptEmitter {
       // never takes the bare branch anyway.
       // `let () = e` binds nothing and tests nothing (Pattern Matching §3), so
       // `e` is in statement position: a `Unit` call there is the bare call (#988).
-      if (item.pattern.kind === "Unit") return this.#emitStatement(item.value, depth, evidenceNames);
+      if (item.pattern.kind === "Unit") {
+        // A right-hand side that is `()` or a name does nothing as a statement.
+        const value = item.value;
+        if (value.kind === "Unit" || (value.kind === "Name" && (value.evidence?.length ?? 0) === 0)) {
+          return [];
+        }
+        return this.#emitStatement(value, depth, evidenceNames);
+      }
       const value = this.#emitExpr(
         item.value,
         depth,
@@ -7223,8 +7230,8 @@ class JavaScriptEmitter {
    * variable.
    */
   #discardsUnit(expression: Core.Expr): boolean {
-    // Only a `Call`: a `ConstraintCall` is never typed `Unit`, which
-    // `#emitConstraintCall` asserts.
+    // Only a `Call`: a `ConstraintCall` is never typed `Unit` on a module the
+    // checker accepts (`#emitConstraintCall`).
     if (expression.kind !== "Call" || !isUnit(expression.type)) return false;
     if (expression.reading === true || this.#ignoreOperand(expression) !== undefined) {
       return false;
@@ -8199,7 +8206,11 @@ class JavaScriptEmitter {
     const lines = [
       "(() => {",
       `${inner}try {`,
-      `${armIndent}return ${this.#emitExpr(expression.body, depth + 2, evidenceNames)};`,
+      // A `Unit` body is a `Unit` tail (#988): it returns as `#emitReturn`
+      // returns it, so the arrow answers `undefined` whatever the body reads.
+      ...(isUnit(expression.type)
+        ? this.#emitReturn(expression.body, depth + 2, evidenceNames)
+        : [`${armIndent}return ${this.#emitExpr(expression.body, depth + 2, evidenceNames)};`]),
       `${inner}} catch (${error}) {`,
       ...this.#emitCatchArms(expression.arms, error, depth + 2, evidenceNames),
       `${armIndent}throw ${error};`,
@@ -8295,17 +8306,18 @@ class JavaScriptEmitter {
         for (const binding of plan.bindings) {
           armLines.push(`${bodyIndent}${binding}`);
         }
+        // A `Unit` arm is a `Unit` tail (#988), which ends in its own `return;`
+        // so it never falls through to the rethrow.
+        const armBody = (at: number): string[] =>
+          isUnit(arm.body.type)
+            ? this.#emitChainArmBody(arm.body, at, indent(at), evidenceNames)
+            : [`${indent(at)}return ${this.#emitExpr(arm.body, at, evidenceNames)};`];
         if (arm.guard === undefined) {
-          armLines.push(
-            `${bodyIndent}return ${this.#emitExpr(arm.body, bodyDepth, evidenceNames)};`,
-          );
+          armLines.push(...armBody(bodyDepth));
         } else {
           const guard = this.#emitExpr(arm.guard, bodyDepth, evidenceNames);
           armLines.push(`${bodyIndent}if (${guard}) {`);
-          armLines.push(
-            `${indent(bodyDepth + 1)}return ${this.#emitExpr(arm.body, bodyDepth + 1, evidenceNames)};`,
-            `${bodyIndent}}`,
-          );
+          armLines.push(...armBody(bodyDepth + 1), `${bodyIndent}}`);
         }
         armLines.push(`${armIndent}}`);
       }
@@ -9229,13 +9241,9 @@ class JavaScriptEmitter {
     // FFI Part 6 §3.2's discard (#988) is decided for `Call` nodes alone
     // (`#discardsUnit`). A `ConstraintCall` is an operator face, whose result
     // is its subject or a `Bool`/`Ordering`, and no `Num`, `Concat` or `Bitwise`
-    // instance at `Unit` can exist (their homes are closed), so none is ever
-    // typed `Unit`. Should one arrive, its result would escape undiscarded.
-    if (isUnit(expression.type)) {
-      throw new Error(
-        `internal error: an operator face \`${expression.member}\` typed \`Unit\` reached emission undiscarded`,
-      );
-    }
+    // instance at `Unit` can exist (their homes are closed), so on a module the
+    // checker accepts none is ever typed `Unit`. An errored module can hold one
+    // (`() + ()`), and is emitted as it always was: nothing here may throw.
     // Emitted only on the routes that print them as call arguments: the
     // inlined operator below emits each operand itself, and emitting them here
     // too would double the work at every level of a chain.

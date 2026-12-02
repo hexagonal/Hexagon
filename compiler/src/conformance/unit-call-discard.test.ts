@@ -323,7 +323,8 @@ export let fromName(): Unit =
     const javascript = emitted([["/main.hex", COLOURS]]);
     expect(line(javascript, "throwing")).toBe("const throwing = x => { t(x); };");
     expect(line(javascript, "quiet")).toBe("const quiet = x => { q(x); };");
-    expect(javascript).toContain("return void t(x);");
+    // A `Unit` `try` body is a `Unit` tail: the statement, inside the `try`.
+    expect(javascript).toContain("    try {\n      t(x);\n    } catch");
     expect(javascript).not.toContain("return w;");
   });
 });
@@ -437,6 +438,7 @@ let g = mk!()
 export let lam: Int ->! Unit = x => ignore(g!(x))
 let s(x: Int): Int =
     let () = g!(x)
+    let () = ()
     x
 export let n: Int = s!(1)
 `;
@@ -475,6 +477,119 @@ export let viaMember: Unit = Lib.put!(t, 3)
     const main = await run(files, { world: WORLD });
     expect(main.viaDoor).toBeUndefined();
     expect(main.viaMember).toBeUndefined();
+  });
+});
+
+describe("every `Unit` tail returns nothing, whatever its leaf reads", () => {
+  // §3.2's named limit hands `hidden` a foreign `42` at `Unit`. A definition
+  // typed `-> Unit` returns `undefined` through every tail form below, which
+  // is what makes its calls exempt from the discard.
+  const TAIL_FORMS: readonly (readonly [string, string, string])[] = [
+    ["name", "(w: Unit): Unit = w", "tName(hidden)"],
+    ["element", "(i: Int): Unit = us[i]", "tElement(1)"],
+    ["field", "(r: { v: Unit }): Unit = r.v", "tField(box)"],
+    ["parenthesized", "(w: Unit): Unit = (w)", "tParenthesized(hidden)"],
+    ["ascribed", "(w: Unit): Unit = (w: Unit)", "tAscribed(hidden)"],
+    ["if", "(w: Unit): Unit = if flag then w else ()", "tIf(hidden)"],
+    ["if in an arm", "(w: Unit): Unit =\n    match 1 with\n        1 => if flag then w else ()\n        _ => ()", "tIfInAnArm(hidden)"],
+    ["match", "(w: Unit): Unit =\n    match 1 with\n        1 => w\n        _ => ()", "tMatch(hidden)"],
+    ["guarded arm", "(w: Unit): Unit =\n    match 1 with\n        n when n > 0 => w\n        _ => ()", "tGuardedArm(hidden)"],
+    ["block", "(w: Unit): Unit =\n    let y = w\n    y", "tBlock(hidden)"],
+    ["try of a name", "(w: Unit): Unit =\n    try w catch\n        fault e => ()", "tTryOfAName(hidden)"],
+    ["try of an element", "(i: Int): Unit =\n    try us[i] catch\n        fault e => ()", "tTryOfAnElement(1)"],
+    ["try of a field", "(r: { v: Unit }): Unit =\n    try r.v catch\n        fault e => ()", "tTryOfAField(box)"],
+    ["catch arm", "(w: Unit): Unit =\n    try boom!() catch\n        _ => w", "tCatchArm~(hidden)"],
+    ["match catch", "(w: Unit): Unit =\n    match boom!() with\n        () => ()\n    catch\n        _ => w", "tMatchCatch~(hidden)"],
+    ["pipe", "(w: Unit): Unit = w |> tName", "tPipe(hidden)"],
+  ];
+  const name = (label: string): string =>
+    "t" + label.split(" ").map((word) => word[0]!.toUpperCase() + word.slice(1)).join("");
+  const LAMBDAS = `let lName = (w: Unit) => w
+let lTry = (w: Unit) =>
+    try w catch
+        fault e => ()
+`;
+  const program = `module Main
+
+extern from "world"
+    fun mk() ->! (Int ->! Unit)
+    fun boom() ->! Unit
+let g = mk!()
+let us: Vector(Unit) = Vector.map!([1, 2], g)
+let flag = True
+${TAIL_FORMS.map(([label, definition]) => `let ${name(label)}${definition}\n`).join("")}${LAMBDAS}let hidden = us[1]
+let box = { v = us[1] }
+export let seen: JsValue = JsValue.from(hidden)
+export let results: Vector(JsValue) = [
+${[...TAIL_FORMS.map(([, , call]) => call), "lName(hidden)", "lTry(hidden)"]
+    .map((call) => `    JsValue.from(${call}),`).join("\n")}
+]
+`;
+
+  test("each form answers `undefined` though its leaf holds `42`", async () => {
+    const main = await run([["/main.hex", program]], {
+      world: "export const mk = () => (x) => 42;\n" +
+        "export const boom = () => { throw new Error(\"boom\"); };\n",
+    });
+    expect(main.seen).toBe(42);
+    const results = [...(main.results as Iterable<unknown>)];
+    expect(results).toHaveLength(TAIL_FORMS.length + 2);
+    results.forEach((result, index) => {
+      const label = TAIL_FORMS[index]?.[0] ?? ["lambda", "lambda try"][index - TAIL_FORMS.length];
+      expect(result, label).toBeUndefined();
+    });
+  });
+});
+
+describe("an errored module still compiles to its diagnostics", () => {
+  // JavaScript is emitted for a module with errors too (the playground, the
+  // language server while typing), so nothing #988 added may throw there.
+  const ERRORED: readonly (readonly [string, readonly string[]])[] = [
+    ["let x = () + ()", ["type `Unit` has no `Num` instance"]],
+    ["let x = () ++ ()", ["type `Unit` has no `Concat` instance"]],
+    ["let x = -()", ["type `Unit` has no `Signed` instance"]],
+    ["let x: Unit = 1 + 2", ["type `Unit` has no `Num` instance"]],
+    ["let u: Unit = ()\nlet x = u ** u", [
+      "type `Unit` has no `Pow` instance",
+      "type mismatch: expected Int, found Unit",
+    ]],
+    ["let u: Unit = nope!(1)\nlet w(x: Int): Unit = nope(x)", [
+      "unknown name `nope`",
+      "unknown name `nope`",
+    ]],
+    ["let a: String =\n    match 1 with\n        () => \"x\"\nlet () = 5", [
+      "type `Unit` has no `Num` instance",
+      "type `Unit` has no `Num` instance",
+    ]],
+    ["let f(x: Int): Unit = x\nlet s: Unit = ignore()", [
+      "type mismatch: expected Unit, found Int",
+      "function expects 1 arguments, got 0",
+    ]],
+  ];
+
+  test.each(ERRORED)("%s", (source, messages) => {
+    const project = compileFiles([["/main.hex", `module Main\n${source}\n`]]);
+    expect(project.diagnostics.map(({ message }) => message)).toEqual(messages);
+    expect(project.modules.find(({ source: file }) => file.path === "/main.hex")).toBeDefined();
+  });
+
+  test("a mistyped call of a foreign value and a broken `try` too", () => {
+    const project = compileFiles([["/main.hex", `module Main
+
+${EXTERNS}
+let g = mk!()
+let u: Unit = g!(1, 2)
+let h(x: Int): Unit =
+    try g!(x) catch
+        Nope => ()
+let lam = x => g!(x) + 1
+`]]);
+    expect(project.diagnostics.map(({ message }) => message)).toEqual([
+      "function expects 1 arguments, got 2",
+      "unknown constructor `Nope`",
+      "type `Unit` has no `Num` instance",
+      "type `Unit` has no `Num` instance",
+    ]);
   });
 });
 
