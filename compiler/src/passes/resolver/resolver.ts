@@ -1376,7 +1376,12 @@ class Scope {
   }
 
   lookup(name: string): Resolved.SymbolId | undefined {
-    return this.lookupLocal(name) ?? this.parent?.lookup(name);
+    // A loop up the enclosing scopes, rather than a frame for each.
+    for (let scope: Scope | undefined = this; scope !== undefined; scope = scope.parent) {
+      const own = scope.lookupLocal(name);
+      if (own !== undefined) return own;
+    }
+    return undefined;
   }
 
   /**
@@ -1386,8 +1391,10 @@ class Scope {
    * land on the prelude layer?" is a question about the *layer* that held it.
    */
   lookupOwner(name: string): Scope | undefined {
-    if (this.#bindings.has(name)) return this;
-    return this.parent?.lookupOwner(name);
+    for (let scope: Scope | undefined = this; scope !== undefined; scope = scope.parent) {
+      if (scope.#bindings.has(name)) return scope;
+    }
+    return undefined;
   }
 }
 

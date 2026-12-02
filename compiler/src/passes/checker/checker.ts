@@ -76,6 +76,7 @@ import * as Resolved from "../../syntax/resolved/index.js";
 import { preludeExportSymbol } from "../../support/prelude-symbol.js";
 import { forEachTypedExpression } from "../../queries/typed-walk.js";
 import * as Typed from "../../syntax/typed/index.js";
+import { ChainTooLong, isStackOverflow } from "../../support/stack-overflow.js";
 
 export interface CheckOptions {
   /**
@@ -1695,6 +1696,12 @@ type ValueRead =
   | { readonly parameter: Resolved.SymbolId }
   /** Something the reading cannot see into: a field, a written type, a foreign function, a call of a parameter. */
   | { readonly opaque: true };
+/**
+ * Longer than any chain of bound type variables a program can build, each
+ * link a variable object of its own: past it, `#prune` has met a cycle.
+ */
+const PRUNE_CHAIN_LIMIT = 1 << 24;
+
 /** How many distinct readings one reading of a callee as its value takes at most (Effects §3.4). */
 const VALUE_STEPS = 4096;
 
@@ -9213,21 +9220,34 @@ class Checker {
     // A landing context is read without its lambdas (`#landingContextDecided`),
     // so what it answers is not the expression's own answer, and is not kept.
     if (this.#landingLambdas.size > 0) return this.#typeDecidedOnce(expression, deep);
+    return this.#keptDecided(expression, deep) ?? this.#keepDecided(expression, deep)(this.#typeDecidedOnce(expression, deep));
+  }
+
+  /** `#typeDecided`'s kept answer for an expression, if it has one. */
+  #keptDecided(expression: Resolved.Expr, deep: boolean): boolean | undefined {
     const memo = deep ? this.#typeDecidedWholeExpressions : this.#typeDecidedHeadExpressions;
     const known = memo.get(expression);
-    if (known !== undefined && (known.epoch === undefined || known.epoch === this.#knotEpoch)) {
-      // A kept answer that read an open member passes that on to what reads it.
-      if (known.epoch !== undefined) this.#openReads += 1;
-      return known.value;
-    }
-    // An answer that leaned on a local function assumed decided inside its own
-    // cycle may rest on that assumption, and is not kept; one that read a member
-    // of a knot still open is kept only while the open knots stay (#1195).
+    if (known === undefined || known.epoch !== undefined && known.epoch !== this.#knotEpoch) return undefined;
+    // A kept answer that read an open member passes that on to what reads it.
+    if (known.epoch !== undefined) this.#openReads += 1;
+    return known.value;
+  }
+
+  /**
+   * What keeps `#typeDecided`'s answer for an expression, made before the
+   * answer is read. An answer that leaned on a local function assumed decided
+   * inside its own cycle may rest on that assumption, and is not kept; one
+   * that read a member of a knot still open is kept only while the open knots
+   * stay (#1195).
+   */
+  #keepDecided(expression: Resolved.Expr, deep: boolean): (decided: boolean) => boolean {
+    const memo = deep ? this.#typeDecidedWholeExpressions : this.#typeDecidedHeadExpressions;
     const assumed = this.#assumptionsUsed;
     const opened = this.#openReads;
-    const decided = this.#typeDecidedOnce(expression, deep);
-    if (this.#assumptionsUsed === assumed) memo.set(expression, this.#decidedAnswer(decided, opened));
-    return decided;
+    return (decided) => {
+      if (this.#assumptionsUsed === assumed) memo.set(expression, this.#decidedAnswer(decided, opened));
+      return decided;
+    };
   }
 
   /** An answer to keep: for good, or, where it read an open knot member, for this knot epoch. */
@@ -9551,6 +9571,28 @@ class Checker {
 
   /** Whether the text decides a binding's type, its head or (`deep`) the whole of it (`#typeDecided`). */
   #typeDecidedSymbol(symbol: Resolved.SymbolId, deep: boolean): boolean {
+    // A `let` made from another name (`let a2 = a1`) is decided as that name
+    // is. A chain of them is followed in a loop, so a long one needs no stack:
+    // each step leaves what keeps its answer, and the answer is handed back
+    // along the chain from its far end, as nested reads would hand it.
+    const keeps: ((decided: boolean) => boolean)[] = [];
+    let step = this.#typeDecidedSymbolStep(symbol, deep, keeps);
+    while (typeof step !== "boolean") step = this.#typeDecidedSymbolStep(step, deep, keeps);
+    let decided = step;
+    for (let at = keeps.length - 1; at >= 0; at -= 1) decided = keeps[at]!(decided);
+    return decided;
+  }
+
+  /**
+   * One step of `#typeDecidedSymbol`: the answer, or, for a `let` made from a
+   * name, that name's symbol, with what keeps this one's answer added to
+   * `keeps`.
+   */
+  #typeDecidedSymbolStep(
+    symbol: Resolved.SymbolId,
+    deep: boolean,
+    keeps: ((decided: boolean) => boolean)[],
+  ): boolean | Resolved.SymbolId {
     // A `fun` block's member while its knot is open: its type is a function's,
     // and its whole is decided where its declaration writes every parameter's
     // type and its result's whole, as its knot reads them where it opens
@@ -9657,13 +9699,13 @@ class Checker {
         if (this.#varHeadOpen.get(symbol) !== false) return false;
         if (deep && this.#varOpen.get(symbol) !== false) return false;
         remember(false);
-        return remember(this.#typeDecided(source.value, deep));
+        return this.#valueStep(source.value, deep, remember, keeps);
       case "value":
         // A `let` whose type kept a part of its shape no generalization
         // settled: later lines fill that part.
         if (deep && this.#shapeOpen.get(symbol) === true) return false;
         remember(false);
-        return remember(this.#typeDecided(source.value, deep));
+        return this.#valueStep(source.value, deep, remember, keeps);
       case "part": {
         // A caught exception's parts: `Exn`, and the exceptions' declarations
         // beneath it, write them.
@@ -9682,6 +9724,40 @@ class Checker {
         return remember(this.#typeDecided(source.source, true));
       }
     }
+  }
+
+  /**
+   * The step of `#typeDecidedSymbol` for a `let` or a `var` decided as its
+   * value is, `remember` keeping its answer. A value that is a name, perhaps
+   * in parentheses, is read as `#typeDecided` would read it, through each
+   * group, with its kept answers and its keeping, to that name, which is the
+   * next step; any other value is read at once.
+   */
+  #valueStep(
+    value: Resolved.Expr,
+    deep: boolean,
+    remember: (decided: boolean) => boolean,
+    keeps: ((decided: boolean) => boolean)[],
+  ): boolean | Resolved.SymbolId {
+    const named = ungrouped(value);
+    if (named.kind !== "Name") return remember(this.#typeDecided(value, deep));
+    const reads: ((decided: boolean) => boolean)[] = [remember];
+    const answer = (decided: boolean): boolean => {
+      for (let at = reads.length - 1; at >= 0; at -= 1) decided = reads[at]!(decided);
+      return decided;
+    };
+    let expression = value;
+    for (;;) {
+      if (this.#landingLambdas.size === 0) {
+        const kept = this.#keptDecided(expression, deep);
+        if (kept !== undefined) return answer(kept);
+        reads.push(this.#keepDecided(expression, deep));
+      }
+      if (expression.kind !== "Group") break;
+      expression = expression.expression;
+    }
+    keeps.push(answer);
+    return named.symbol;
   }
 
   /**
@@ -21048,7 +21124,8 @@ class Checker {
       if (side.kind !== "Integer") return undefined;
       try {
         return BigInt(side.decimal);
-      } catch {
+      } catch (error) {
+        if (isStackOverflow(error)) throw error;
         return undefined;
       }
     };
@@ -33255,14 +33332,47 @@ class Checker {
    * gives nothing more.
    */
   #valuesOf(expression: Resolved.Expr, outer: ValueEnv): readonly ValueRead[] {
-    const node = ungrouped(expression);
-    const env = this.#valueRestrict(outer, this.#valueNames(node));
-    const key = `${this.#valueNodeId(node)}:${this.#valueEnvIds.get(env)!}`;
-    const known = this.#valueReads.get(key);
-    if (known === "reading") return [{ opaque: true }];
-    if (known !== undefined) return known;
-    if (--this.#valueSteps < 0) return [{ opaque: true }];
-    this.#valueReads.set(key, "reading");
+    // A name bound to another name (`let a2 = a1`) reads as what that one
+    // does: a chain of them is followed in a loop, so a long one needs no
+    // stack, and each name on it is given the reading at its end.
+    const aliases: string[] = [];
+    let read: readonly ValueRead[];
+    for (;;) {
+      const node = ungrouped(expression);
+      const env = this.#valueRestrict(outer, node);
+      const key = `${this.#valueNodeId(node)}:${this.#valueEnvIds.get(env)!}`;
+      const known = this.#valueReads.get(key);
+      if (known === "reading") {
+        read = [{ opaque: true }];
+        break;
+      }
+      if (known !== undefined) {
+        read = known;
+        break;
+      }
+      if (--this.#valueSteps < 0) {
+        read = [{ opaque: true }];
+        break;
+      }
+      this.#valueReads.set(key, "reading");
+      const value = node.kind === "Name" && env.get(node.symbol) === undefined
+        ? this.#bindingValues.get(node.symbol)
+        : undefined;
+      if (value === undefined) {
+        read = this.#valuesOfNode(node, env, key);
+        break;
+      }
+      aliases.push(key);
+      expression = value;
+      outer = env;
+    }
+    // A reading holds each value once, so the alias's own is the same list.
+    for (const key of aliases) this.#valueReads.set(key, read);
+    return read;
+  }
+
+  /** `#valuesOf` for one node not yet read, under the key it is kept by. */
+  #valuesOfNode(node: Resolved.Expr, env: ValueEnv, key: string): readonly ValueRead[] {
     const values: ValueRead[] = [];
     const seen = new Set<string>();
     const add = (each: readonly ValueRead[]): void => {
@@ -33283,14 +33393,11 @@ class Checker {
         add([{ lambda: node, env }]);
         break;
       case "Name": {
+        // A name bound to a value is read by `#valuesOf`'s loop, never here.
         const handed = env.get(node.symbol);
         if (handed !== undefined) add(this.#valuesOf(handed.expression, handed.env));
-        else {
-          const value = this.#bindingValues.get(node.symbol);
-          if (value !== undefined) add(this.#valuesOf(value, env));
-          else if (this.#untypedBySymbol.has(node.symbol)) add([{ parameter: node.symbol }]);
-          else add([{ opaque: true }]);
-        }
+        else if (this.#untypedBySymbol.has(node.symbol)) add([{ parameter: node.symbol }]);
+        else add([{ opaque: true }]);
         break;
       }
       case "Call":
@@ -33342,7 +33449,7 @@ class Checker {
       const handed = env.get(node.symbol);
       if (handed !== undefined) return handed;
     }
-    return { expression: argument, env: this.#valueRestrict(env, this.#valueNames(node)) };
+    return { expression: argument, env: this.#valueRestrict(env, node) };
   }
 
   #valueNodeId(node: object): number {
@@ -33366,7 +33473,14 @@ class Checker {
     return env;
   }
 
-  #valueRestrict(env: ValueEnv, names: ReadonlySet<Resolved.SymbolId>): ValueEnv {
+  /**
+   * An environment kept to the names a reading of `node` can look up. An empty
+   * one needs no gathering, which along a chain of names would cost each name
+   * the whole chain below it.
+   */
+  #valueRestrict(env: ValueEnv, node: Resolved.Expr): ValueEnv {
+    if (env.size === 0) return this.#valueEnv([]);
+    const names = this.#valueNames(node);
     return this.#valueEnv([...env].filter(([symbol]) => names.has(symbol)));
   }
 
@@ -34476,16 +34590,37 @@ class Checker {
       return this.#absorbsNullish(value) ? value : type;
     }
     if (type.kind !== "Variable" || type.instance === undefined) return type;
-    const next = type.instance;
-    const pruned = this.#prune(next);
-    // The shortcut skips `next`: a pin it carried stays on the chain
-    // (`#colourPin`), or a colour pinned after another was bound to it would
-    // be reported at its seat instead, by line order.
-    if (pruned !== next && next.kind === "Variable" && !this.#colourPins.has(type)) {
-      const pin = this.#colourPins.get(next);
-      if (pin !== undefined) this.#colourPins.set(type, pin);
+    const first = type.instance;
+    if (first.kind !== "Variable" || first.instance === undefined) {
+      // One link, the common case: nothing is skipped, so no pin moves.
+      const pruned = this.#prune(first);
+      type.instance = pruned;
+      return pruned;
     }
-    type.instance = pruned;
+    // A chain of bound variables is followed in a loop, so a long one needs
+    // no stack, and then shortened from its far end back.
+    const chain: Variable[] = [];
+    let end: Mono = type;
+    while (end.kind === "Variable" && end.instance !== undefined) {
+      chain.push(end);
+      end = end.instance;
+      // Only a cycle, which binding never makes, is this long; the recursion
+      // this loop replaced would have overflowed on one.
+      if (chain.length > PRUNE_CHAIN_LIMIT) throw new ChainTooLong("a chain of bound type variables");
+    }
+    const pruned = this.#prune(end);
+    for (let at = chain.length - 1; at >= 0; at -= 1) {
+      const variable = chain[at]!;
+      const next = variable.instance!;
+      // The shortcut skips `next`: a pin it carried stays on the chain
+      // (`#colourPin`), or a colour pinned after another was bound to it would
+      // be reported at its seat instead, by line order.
+      if (pruned !== next && next.kind === "Variable" && !this.#colourPins.has(variable)) {
+        const pin = this.#colourPins.get(next);
+        if (pin !== undefined) this.#colourPins.set(variable, pin);
+      }
+      variable.instance = pruned;
+    }
     return pruned;
   }
 
@@ -49626,7 +49761,8 @@ function integerLiteralKey(decimal: string): string {
   const digits = cleanDigits(decimal);
   try {
     return BigInt(digits).toString();
-  } catch {
+  } catch (error) {
+    if (isStackOverflow(error)) throw error;
     // A spelling the lexer admitted and `BigInt` refuses is a defect, not a
     // program: the spelling keys it, which can only split a group, never merge
     // two.
@@ -50876,7 +51012,8 @@ function writtenZero(expression: Typed.Expr): boolean {
 function isZeroDigits(digits: string): boolean {
   try {
     return BigInt(digits) === 0n;
-  } catch {
+  } catch (error) {
+    if (isStackOverflow(error)) throw error;
     return false;
   }
 }

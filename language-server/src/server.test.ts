@@ -3008,3 +3008,39 @@ describe("packages and programs", () => {
     }
   });
 });
+
+describe("a document nested past the compiler's stack (#1318)", () => {
+  test("is reported like any other error, and the server keeps answering", async () => {
+    const deep = `module Main\n\nlet x = ${"(".repeat(20_000)}1${")".repeat(20_000)}\n`;
+    const solo = await harness({ "main.hex": deep });
+    try {
+      const uri = solo.uriOf("main.hex");
+      await solo.client.sendNotification(DidOpenTextDocumentNotification.type, {
+        textDocument: { uri, languageId: "hexagon", version: 1, text: deep },
+      });
+      const reported = await solo.diagnosticsUntil(
+        uri,
+        (diagnostics) => diagnostics.length > 0,
+        "the nesting to be reported",
+        STANDARD_LIBRARY_PUBLICATION_TIMEOUT_MS,
+      );
+      expect(reported.map(({ message }) => message)).toEqual([
+        expect.stringContaining("the compiler ran out of stack reading this module"),
+      ]);
+      const shallow = "module Main\n\nlet value: Int = nope\n";
+      await solo.client.sendNotification(DidChangeTextDocumentNotification.type, {
+        textDocument: { uri, version: 2 },
+        contentChanges: [{ text: shallow }],
+      });
+      const next = await solo.diagnosticsUntil(
+        uri,
+        (diagnostics) => diagnostics.some(({ message }) => message === "unknown name `nope`"),
+        "the edited document to be reported",
+        STANDARD_LIBRARY_PUBLICATION_TIMEOUT_MS,
+      );
+      expect(next.map(({ message }) => message)).toEqual(["unknown name `nope`"]);
+    } finally {
+      await solo.dispose();
+    }
+  }, 60_000);
+});

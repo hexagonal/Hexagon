@@ -84,4 +84,16 @@ describe("CLI project integration", () => {
     expect(await runCommand(["check", "drafts/Bad.hex"], io.context)).toBe(1);
     expect(io.stderr()).toContain("excluded from its project");
   });
+
+  test("a program nested past the compiler's stack is an ordinary error, not an internal one (#1318)", async () => {
+    const root = await workspace({
+      // One line: the report underlines the header, not all 40,000 brackets.
+      "Main.hex": `module Main; let x = ${"(".repeat(20_000)}1${")".repeat(20_000)}\n`,
+    });
+    const io = capture(root);
+    expect(await runCommand(["check", "Main.hex"], io.context)).toBe(1);
+    expect(io.stderr()).toContain("the compiler ran out of stack reading this module");
+    expect(io.stderr()).not.toContain("internal compiler error");
+    expect(io.stderr()).toMatch(/^\s*\| \^{11}$/mu);
+  }, 60_000);
 });

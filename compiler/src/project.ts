@@ -77,6 +77,7 @@ import {
 import { RUNTIME_MODULES } from "./runtime-modules.js";
 import { linkRegexBuilder, refusedLiteral, type RegexBuilder, type RegexGroup } from "./regex-literals.js";
 import { deepFreeze } from "./support/deep-freeze.js";
+import { isStackOverflow, NESTED_TOO_DEEPLY } from "./support/stack-overflow.js";
 
 /**
  * The runtime members with no seat of their own (`RuntimeModule.precedes`
@@ -897,10 +898,81 @@ function homeInstanceProviders(
   );
 }
 
-/** Compiles every supplied file in dependency-first order without filesystem access. */
+/**
+ * Compiles every supplied file in dependency-first order without filesystem access.
+ *
+ * A program nested so deeply that a pass runs out of stack is answered with
+ * one report and no module (`support/stack-overflow.ts`, #1318): the compiler
+ * never throws on a program, whatever the host's stack.
+ */
 export function compileProject(
   files: readonly Source.File[],
   options: ProjectOptions = {},
+): CompiledProject {
+  const progress: CompileProgress = {};
+  try {
+    return compileProjectWith(files, options, progress);
+  } catch (error) {
+    if (!isStackOverflow(error)) throw error;
+    return nestedTooDeeply(files, options, progress);
+  }
+}
+
+/**
+ * The host's file a compile was working on, and the module in it once the
+ * file is parsed, kept for the report a stack overflow becomes.
+ */
+interface CompileProgress {
+  file?: Source.File;
+  module?: Parsed.Module | undefined;
+}
+
+/**
+ * What a compile that ran out of stack answers: no module, and one report at
+ * the header of the module it was working on (`module Name`). While a file is
+ * parsed, that is the file's first header; where the compile was working on
+ * none of the host's files (a member of `Hex`, or between files), its first
+ * file's.
+ */
+function nestedTooDeeply(
+  files: readonly Source.File[],
+  options: ProjectOptions,
+  progress: CompileProgress,
+): CompiledProject {
+  const working = progress.file !== undefined && Number(progress.file.id) < PRELUDE_ID_BASE;
+  const file = working ? progress.file : files[0];
+  const module = working ? progress.module : undefined;
+  let primary: Source.Span = {
+    fileId: file?.id ?? Source.fileId(0),
+    start: { offset: 0, line: 0, column: 0 },
+    end: { offset: 0, line: 0, column: 0 },
+  };
+  if (module !== undefined) {
+    primary = file!.span(module.span.start.offset, module.name.span.end.offset);
+  } else if (file !== undefined) {
+    // The first header, read off the text: the file may not have parsed.
+    const header = /module\s+[^\s;]+/u.exec(file.text);
+    if (header !== null) primary = file.span(header.index, header.index + header[0].length);
+  }
+  return {
+    modules: [],
+    typedModules: [],
+    roots: [...new Set((options.roots ?? []).map(Number))].flatMap((id) => {
+      const root = files.find((each) => Number(each.id) === id);
+      return root === undefined ? [] : [{ fileId: root.id, sourcePath: normalizePath(root.path), modules: [] }];
+    }),
+    runtimeDeclarations: undefined,
+    runtimeGlobals: undefined,
+    fundamentalInstances: new Set(),
+    fundamentalSeats: new Map(),
+    diagnostics: [{ severity: "error", message: NESTED_TOO_DEEPLY, primary }],
+  };
+}
+
+function compileProjectWith(
+  files: readonly Source.File[],
+  options: ProjectOptions,
+  progress: CompileProgress,
 ): CompiledProject {
   const diagnostics = new Diagnostics.Bag();
   const projectPackage: ProgramPackage = {
@@ -971,6 +1043,7 @@ export function compileProject(
     injectedModules,
     options.trustedStandardLibraryModules ?? new Set(),
     diagnostics,
+    progress,
   );
   let injectedUnits = units.filter(({ injected }) => injected !== undefined)
     .sort((left, right) => left.seat! - right.seat!);
@@ -1500,6 +1573,8 @@ export function compileProject(
     // `__<sourceName>` aliases from spelling alone.
     const isInjected = isPrelude || isRuntimeModule || libraryModuleSet.has(path);
     const source = sources.get(path)!;
+    progress.file = source;
+    progress.module = parsed.get(path);
     const parsedModule = parsed.get(path)!;
     const resolvedInput = activePaths.has(path)
       ? parsedModule
@@ -1727,6 +1802,8 @@ export function compileProject(
     if (stage === undefined) continue;
     const unit = byPath.get(path)!;
     const source = sources.get(path)!;
+    progress.file = source;
+    progress.module = parsed.get(path);
     const parsedModule = parsed.get(path)!;
     const seat = injectedSeats.get(path);
     if (stage.reused !== undefined) {
@@ -1894,6 +1971,8 @@ export function compileProject(
     const module = checked.get(path);
     if (module === undefined) continue;
     const { source, parsed: parsedModule, resolved, typed, core, runtimes } = module;
+    progress.file = source;
+    progress.module = parsedModule;
     const { runtimeGlobalsSpecifier } = module;
     const seat = injectedSeats.get(path);
     // Modules §11: a prelude member this module sees as data only is no load
@@ -2537,6 +2616,7 @@ function gatherModules(
   injectedModules: readonly InjectedModule[],
   trustedStandardLibraryModules: ReadonlySet<string>,
   diagnostics: Diagnostics.Bag,
+  progress: CompileProgress,
 ): readonly Unit[] {
   // Packages §6: the project's own modules lie at the output root under their
   // declared names, its package segment elided — the layout's one asymmetry,
@@ -2579,9 +2659,11 @@ function gatherModules(
       packageName: record.name,
     }))
   );
-  const supplied = moduleFiles.flatMap((source) =>
-    parseFile(applyLayout(lex(source)), source.path).map((parsed) => ({ source, parsed }))
-  );
+  const supplied = moduleFiles.flatMap((source) => {
+    progress.file = source;
+    progress.module = undefined;
+    return parseFile(applyLayout(lex(source)), source.path).map((parsed) => ({ source, parsed }));
+  });
   const adopted = new Set<Parsed.Module>();
   const units: Unit[] = [];
   // **Two allocators that cannot meet**, rather than one shared with the host.
@@ -2685,6 +2767,8 @@ function gatherModules(
   // The stdlib-developing-itself route is the root package's, because that is
   // the only package a host compiles as the standard library.
   for (const { source, packageName } of dependencyModules) {
+    progress.file = source;
+    progress.module = undefined;
     for (const parsed of parseFile(applyLayout(lex(source)), source.path)) {
       units.push(seat(source, parsed, packageName, undefined, undefined));
     }
