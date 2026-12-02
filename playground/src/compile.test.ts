@@ -52,6 +52,15 @@ describe("compileSource", () => {
     expect([...entry.rounded]).toEqual([2, 4, -2, 3, -3, 2]);
   });
 
+  test("reports a buffer nested past the compiler's stack as one error, then compiles the next (#1318)", () => {
+    const deep = compileSource(1, MAIN + `let x = ${"[".repeat(20_000)}1${"]".repeat(20_000)}\n`);
+    expect(deep).toMatchObject({ kind: "compile-failure" });
+    expect(deep.diagnostics.map(({ message }) => message)).toEqual([
+      expect.stringContaining("this module nests too deeply for the compiler to read"),
+    ]);
+    expect(compileSource(2, MAIN + "export let x: Int = 1\n")).toMatchObject({ kind: "compile-success", diagnostics: [] });
+  }, 60_000);
+
   test("accepts Dec literals and exposes their opaque public type", async () => {
     const response = compileSource(
       45,

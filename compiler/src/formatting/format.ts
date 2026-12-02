@@ -16,6 +16,7 @@ import { breakLines } from "./breaking.js";
 import { addBars } from "./bars.js";
 import { addCommas } from "./commas.js";
 import * as Whitespace from "./whitespace.js";
+import { isStackOverflow } from "../support/stack-overflow.js";
 
 export interface FormatOptions {
   /**
@@ -62,9 +63,14 @@ export interface FormatRange {
 }
 
 const CHECK_FAILED = "formatting failed: the formatted document did not check as unchanged, so nothing was changed";
+const TOO_DEEP = "formatting failed: the document nests too deeply for the formatter to read, so nothing was changed";
 
 /** Format document (§2.1). */
 export function formatDocument(text: string, options: FormatOptions = {}): FormatResult {
+  return refusingTooDeep(() => formatDocumentOf(text, options));
+}
+
+function formatDocumentOf(text: string, options: FormatOptions): FormatResult {
   const formatted = formatWhole(text, options);
   if (formatted.kind !== "Whole") return formatted;
   return { kind: "Formatted", text: formatted.text, edits: whitespaceEdits(text, formatted.text) };
@@ -76,6 +82,24 @@ export function formatDocument(text: string, options: FormatOptions = {}): Forma
  * byte. Nothing outside the region changes.
  */
 export function formatSelection(text: string, selection: FormatRange, options: FormatOptions = {}): FormatResult {
+  return refusingTooDeep(() => formatSelectionOf(text, selection, options));
+}
+
+/**
+ * A document nested so deeply that a walk runs out of stack is refused, as a
+ * failed check is (`support/stack-overflow.ts`, #1318): the formatter never
+ * throws on a document. Any other error propagates.
+ */
+function refusingTooDeep(format: () => FormatResult): FormatResult {
+  try {
+    return format();
+  } catch (error) {
+    if (!isStackOverflow(error)) throw error;
+    return { kind: "Refused", message: TOO_DEEP };
+  }
+}
+
+function formatSelectionOf(text: string, selection: FormatRange, options: FormatOptions): FormatResult {
   const formatted = formatWhole(text, options);
   if (formatted.kind !== "Whole") return formatted;
   const map = alignment(text, formatted.text);
