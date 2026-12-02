@@ -347,6 +347,104 @@ const OTHERS: readonly (readonly [string, string])[] = [
   ),
 ];
 
+/**
+ * Honor knots whose held bodies record a demand (Constraints §4.8, Effects
+ * §13.3): the meeting is compared after the honor knot's close settles every
+ * wait, and where a `fun` knot sits inside a member, after that knot's.
+ */
+const HONOR: readonly (readonly [string, string])[] = [
+  ["honor: a held lambda runs the wait, a pure demand on it", `constraint Size<a> =
+    size(x: a) ->! Int
+export union T = Leaf | Node(T)
+honor Size<T> =
+    size(t) = match t with
+        Leaf => 0
+        Node(u) =>
+            let r = () => u.size()
+            let k: () -> Int = r
+            r()
+export let probe(): Int = size(Node(Leaf))
+`],
+  ["honor: a held lambda runs the wait and `save`, a pure demand on it", `constraint Size<a> =
+    size(x: a) ->! Int
+export union T = Leaf | Node(T)
+honor Size<T> =
+    size(t) = match t with
+        Leaf => 0
+        Node(u) =>
+            let r = () =>
+                save0!()
+                u.size!()
+            let k: () -> Int = r
+            r!()
+export let probe(): Int = size!(Node(Leaf))
+`],
+  ["honor: a contract callback and the wait run by a held lambda, a pure demand on it", `constraint Each<a> =
+    each(x: a, f: () ->! Unit) ->! Unit
+export union T = Leaf | Node(T)
+honor Each<T> =
+    each(t, f) = match t with
+        Leaf => f!()
+        Node(u) =>
+            let r = () =>
+                u.each!(f)
+                f!()
+            let k: () -> Unit = r
+            r!()
+export let probe(): Unit = each!(Node(Leaf), noop)
+`],
+  ["honor: an untyped lambda parameter beside the wait, a pure demand on it", `constraint Size<a> =
+    size(x: a) ->! Int
+export union T = Leaf | Node(T)
+honor Size<T> =
+    size(t) = match t with
+        Leaf => 0
+        Node(u) =>
+            let q = (cb) =>
+                let _ = u.size!()
+                cb!()
+            let k: (() -> Int) -> Int = q
+            q!(() => 1)
+export let probe(): Int = size!(Node(Leaf))
+`],
+  ["honor: a `fun` knot inside a member, a pure demand on its lambda", `constraint Size<a> =
+    size(x: a) ->! Int
+export union T = Leaf | Node(T)
+honor Size<T> =
+    size(t) = match t with
+        Leaf => 0
+        Node(u) =>
+            fun
+                pong(k: Int): Int =
+                    let r = () =>
+                        let _ = if k > 0 then pong(k - 1) else u.size()
+                        ()
+                    let d: () -> Unit = r
+                    r()
+                    0
+            pong(1)
+export let probe(): Int = size(Node(Leaf))
+`],
+  ["honor: a `fun` knot inside a member, an impure lambda under a pure demand", `constraint Size<a> =
+    size(x: a) ->! Int
+export union T = Leaf | Node(T)
+honor Size<T> =
+    size(t) = match t with
+        Leaf => 0
+        Node(u) =>
+            fun
+                pong(k: Int): Int =
+                    let r = () =>
+                        let _ = if k > 0 then pong!(k - 1) else u.size!()
+                        save0!()
+                    let d: () -> Unit = r
+                    r!()
+                    0
+            pong!(1)
+export let probe(): Int = size!(Node(Leaf))
+`],
+];
+
 /** Every program of the corpus, by name. */
 const CORPUS: readonly (readonly [string, string])[] = [
   ...LATE.flatMap(({ name, knot, after }) => [[name, knot], [`${name}, after the knot`, after]] as const),
@@ -365,6 +463,7 @@ const CORPUS: readonly (readonly [string, string])[] = [
   ),
   ...TABLE.map(([name, body]) => [name, world + body] as const),
   ...OTHERS.map(([name, body]) => [name, world + body] as const),
+  ...HONOR.map(([name, body]) => [name, world + body] as const),
 ];
 
 /** Each program's reports today, by the text at their primary spans: none where it compiles. */
@@ -483,6 +582,12 @@ const PINS: Readonly<Record<string, readonly string[]>> = {
   "an unlanded sibling handed to need2P, pure, b first": [],
   "an unlanded sibling handed to need2P, impure, a first": ["b"],
   "an unlanded sibling handed to need2P, impure, b first": ["b"],
+  "honor: a held lambda runs the wait, a pure demand on it": [],
+  "honor: a held lambda runs the wait and `save`, a pure demand on it": ["() -> Int"],
+  "honor: a contract callback and the wait run by a held lambda, a pure demand on it": ["!", "() -> Unit"],
+  "honor: an untyped lambda parameter beside the wait, a pure demand on it": ["!"],
+  "honor: a `fun` knot inside a member, a pure demand on its lambda": [],
+  "honor: a `fun` knot inside a member, an impure lambda under a pure demand": ["() -> Unit"],
 };
 
 describe("Effects §3.4: a knot's recorded demand is compared after the defaulting (#1342)", () => {
@@ -496,13 +601,13 @@ describe("Effects §3.4: a knot's recorded demand is compared after the defaulti
     }
   });
 
-  it("gives a demand written inside the knot the verdict it gets written after the knot", () => {
+  it("accepts a demand written inside the knot exactly where it accepts the same demand written after the knot", () => {
     for (const { name, knot, after } of LATE) {
       expect([name, verdict(knot).reports.length === 0]).toEqual([name, verdict(after).reports.length === 0]);
     }
   });
 
-  it("gives a member's own callback's demand the verdict its twin with no recursion gets", () => {
+  it("accepts a member's own callback's demand exactly where its twin with no recursion accepts it", () => {
     for (const { name, knot, twin } of OWN_CALLBACK) {
       expect([name, verdict(knot).reports.length === 0]).toEqual([name, verdict(twin).reports.length === 0]);
     }

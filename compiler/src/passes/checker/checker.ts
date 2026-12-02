@@ -30231,9 +30231,17 @@ class Checker {
         this.#unify(at, this.#join([at, now]), span);
         continue;
       }
-      // Skipped for a knot that does not hold this frame, the edge would be
-      // read by no close: counted for the tests, which expect none.
-      if (!this.#knots.some((knot) => knot.frames.includes(frame))) this.#knotBreaches.push({ kind: "lost edge", span });
+      // Skipped only because an enclosing open knot counts the own colour as
+      // its own while not holding this frame, the edge is read by no close
+      // (#1659's defect): counted for the tests, which expect none. A skip
+      // for a callback's, a waiting or an outcome colour is that colour's
+      // rule, and no lost edge.
+      if (
+        !this.#isLinkedColour(at) && !this.#waitingColours.has(at) && !this.#outcomeColours.has(at) &&
+        this.#knots.some((knot) => this.#knotColour(knot, at) && !knot.frames.includes(frame))
+      ) {
+        this.#knotBreaches.push({ kind: "lost edge", span });
+      }
     }
   }
 
@@ -30882,9 +30890,12 @@ class Checker {
    */
   #compareKnotDemands(knot: Knot): void {
     for (const { demand, colour, axis, span, colourFirst, pinSite, pinSides, handed } of knot.demands) {
-      // No program is known to reach a stray: every colour the close leaves
-      // open is one `#isDependency` shields for a later close. The branch is
-      // the guarantee, and `knotInvariantBreaches` the tests' check of it.
+      // No program reaches this branch: every colour the close leaves open is
+      // one `#isDependency` shields for a later close. It is the guarantee,
+      // and `knotInvariantBreaches` the tests' check of it. If a program ever
+      // reaches it, an impure demand meeting the stray colour is REPORTED
+      // here (the colour defaulted pure), where main bound the colour to the
+      // demand silently: Effects §3.4's "compared after the defaulting".
       for (const part of this.#colourParts(colour)) {
         const open = this.#prune(part);
         if (open.kind !== "Variable" || this.#laterCloseDecides(knot, open)) continue;
