@@ -257,6 +257,33 @@ export function knotlessFuns(module: Typed.Module): readonly KnotlessFun[] {
 const KNOTLESS_FUNS = new WeakMap<Typed.Module, readonly KnotlessFun[]>();
 
 /**
+ * One place where a knot's close found what its order of decisions assumes
+ * cannot happen (Effects §3.4):
+ * - `"stray at compare"`: a colour a recorded demand meets was still open when
+ *   the knot compared its demands, and no later close decides it, so the
+ *   compare defaulted it as the close's defaulting would have (#1342);
+ * - `"lost edge"`: a frame's own colour was held apart for an enclosing knot
+ *   that does not hold the frame, so what it conducts was joined nowhere
+ *   (#1659).
+ */
+export interface KnotInvariantBreach {
+  readonly kind: "stray at compare" | "lost edge";
+  readonly span: Source.Span;
+}
+
+/**
+ * Every `KnotInvariantBreach` the check of `module` met, for tests: none is
+ * expected for any program. Never thrown or reported, since a module in error
+ * is still emitted. Kept beside the checked tree, as `knotlessFuns` is.
+ */
+export function knotInvariantBreaches(module: Typed.Module): readonly KnotInvariantBreach[] {
+  return KNOT_INVARIANT_BREACHES.get(module) ?? [];
+}
+
+/** Each checked module's knot invariant breaches, for `knotInvariantBreaches`. */
+const KNOT_INVARIANT_BREACHES = new WeakMap<Typed.Module, readonly KnotInvariantBreach[]>();
+
+/**
  * What a refused constraint reference contributes to its diagnostic:
  * `#unknownConstraint`'s answer, spread by every seat over its own `severity`
  * and `primary`.
@@ -6916,6 +6943,8 @@ class Checker {
   readonly #funGroups: Set<Resolved.SymbolId>[] = [];
   /** The `fun` members whose knot is themselves alone and never named, for `knotlessFuns`. */
   readonly #knotlessFuns: KnotlessFun[] = [];
+  /** What a knot's close found its order of decisions broken by, for `knotInvariantBreaches`. */
+  readonly #knotBreaches: KnotInvariantBreach[] = [];
   /**
    * The monomorphic knots whose bodies are currently being checked, innermost
    * last: one frame per strongly-connected component, holding the members typed
@@ -8675,6 +8704,7 @@ class Checker {
       DEFERRED_SPLITS.set(typed, (start, end) => this.#splitsAt(start, end));
     }
     if (this.#knotlessFuns.length > 0) KNOTLESS_FUNS.set(typed, [...this.#knotlessFuns]);
+    if (this.#knotBreaches.length > 0) KNOT_INVARIANT_BREACHES.set(typed, [...this.#knotBreaches]);
     // Every use is reported: each derivation fixit's move is the earliest's.
     this.#settleDerivationMoves();
     return typed;
@@ -30196,7 +30226,22 @@ class Checker {
       // the innermost knot it reaches, never by an enclosing one
       // (`#holdingKnot`, #1659).
       const at = this.#prune(frame.own);
-      if (at.kind === "Variable" && !this.#heldDependency(at)) this.#unify(at, this.#join([at, now]), span);
+      if (at.kind !== "Variable") continue;
+      if (!this.#heldDependency(at)) {
+        this.#unify(at, this.#join([at, now]), span);
+        continue;
+      }
+      // Skipped only because an enclosing open knot counts the own colour as
+      // its own while not holding this frame, the edge is read by no close
+      // (#1659's defect): counted for the tests, which expect none. A skip
+      // for a callback's, a waiting or an outcome colour is that colour's
+      // rule, and no lost edge.
+      if (
+        !this.#isLinkedColour(at) && !this.#waitingColours.has(at) && !this.#outcomeColours.has(at) &&
+        this.#knots.some((knot) => this.#knotColour(knot, at) && !knot.frames.includes(frame))
+      ) {
+        this.#knotBreaches.push({ kind: "lost edge", span });
+      }
     }
   }
 
@@ -30836,9 +30881,27 @@ class Checker {
    * *(#947)*: decided by the bodies, never chosen by a demand (§2.6). A source
    * against a `->` is §4.3's refusal at the demand, a pure colour against a
    * `->!` its reverse. Run after `#settleKnot`.
+   *
+   * So a demand only checks (#1342): a colour it meets that is still open is
+   * either one a later close decides, which the meeting reaches as it would
+   * outside the knot (recorded again by an enclosing knot that holds it, or
+   * bound as that colour's own rule binds it), or a stray no close decides,
+   * which is defaulted first, as the close's defaulting would have.
    */
   #compareKnotDemands(knot: Knot): void {
     for (const { demand, colour, axis, span, colourFirst, pinSite, pinSides, handed } of knot.demands) {
+      // No program reaches this branch: every colour the close leaves open is
+      // one `#isDependency` shields for a later close. It is the guarantee,
+      // and `knotInvariantBreaches` the tests' check of it. If a program ever
+      // reaches it, an impure demand meeting the stray colour is REPORTED
+      // here (the colour defaulted pure), where main bound the colour to the
+      // demand silently: Effects §3.4's "compared after the defaulting".
+      for (const part of this.#colourParts(colour)) {
+        const open = this.#prune(part);
+        if (open.kind !== "Variable" || this.#laterCloseDecides(knot, open)) continue;
+        this.#knotBreaches.push({ kind: "stray at compare", span });
+        open.instance = this.#undecidedColour(open);
+      }
       const enclosingSite = this.#pinSite;
       const enclosingSides = this.#pinSides;
       const enclosingHanded = this.#handedArgument;
@@ -30864,6 +30927,23 @@ class Checker {
         this.#parameterParity = enclosingParity;
       }
     }
+  }
+
+  /**
+   * Whether a colour a closed knot left open is one a later close decides
+   * *(#1342)*, read after the knot is popped, so by the same test the close's
+   * defaulting read (`#defaultFrameColour`, `#defaultCallColours`): a
+   * dependency of one of the knot's frames (`#isDependency`: a callback's, a
+   * seat's, a waiting, captured or outcome colour, an enclosing body's or
+   * value's, or an enclosing open knot's), or held apart (`#heldDependency`)
+   * or a seat's, which answers too for a knot with no frame. An enclosing open
+   * knot's colour is one its close decides because it holds every frame whose
+   * colours it counts: the innermost knot a lambda reaches holds it (#1659).
+   * Room a use added is no such colour (#1334).
+   */
+  #laterCloseDecides(knot: Knot, colour: Variable): boolean {
+    if (this.#heldDependency(colour) || this.#seatHeld.has(colour)) return true;
+    return knot.frames.some((frame) => this.#isDependency(frame, colour));
   }
 
   /**
