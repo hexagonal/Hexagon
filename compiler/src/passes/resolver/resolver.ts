@@ -1376,7 +1376,7 @@ class Scope {
   }
 
   lookup(name: string): Resolved.SymbolId | undefined {
-    // A loop up the enclosing scopes, so a deeply nested body needs no stack.
+    // A loop up the enclosing scopes, rather than a frame for each.
     for (let scope: Scope | undefined = this; scope !== undefined; scope = scope.parent) {
       const own = scope.lookupLocal(name);
       if (own !== undefined) return own;

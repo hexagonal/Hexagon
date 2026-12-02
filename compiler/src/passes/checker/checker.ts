@@ -76,6 +76,7 @@ import * as Resolved from "../../syntax/resolved/index.js";
 import { preludeExportSymbol } from "../../support/prelude-symbol.js";
 import { forEachTypedExpression } from "../../queries/typed-walk.js";
 import * as Typed from "../../syntax/typed/index.js";
+import { ChainTooLong, isStackOverflow } from "../../support/stack-overflow.js";
 
 export interface CheckOptions {
   /**
@@ -1695,6 +1696,12 @@ type ValueRead =
   | { readonly parameter: Resolved.SymbolId }
   /** Something the reading cannot see into: a field, a written type, a foreign function, a call of a parameter. */
   | { readonly opaque: true };
+/**
+ * Longer than any chain of bound type variables a program can build, each
+ * link a variable object of its own: past it, `#prune` has met a cycle.
+ */
+const PRUNE_CHAIN_LIMIT = 1 << 24;
+
 /** How many distinct readings one reading of a callee as its value takes at most (Effects §3.4). */
 const VALUE_STEPS = 4096;
 
@@ -21117,7 +21124,8 @@ class Checker {
       if (side.kind !== "Integer") return undefined;
       try {
         return BigInt(side.decimal);
-      } catch {
+      } catch (error) {
+        if (isStackOverflow(error)) throw error;
         return undefined;
       }
     };
@@ -34596,6 +34604,9 @@ class Checker {
     while (end.kind === "Variable" && end.instance !== undefined) {
       chain.push(end);
       end = end.instance;
+      // Only a cycle, which binding never makes, is this long; the recursion
+      // this loop replaced would have overflowed on one.
+      if (chain.length > PRUNE_CHAIN_LIMIT) throw new ChainTooLong("a chain of bound type variables");
     }
     const pruned = this.#prune(end);
     for (let at = chain.length - 1; at >= 0; at -= 1) {
@@ -49750,7 +49761,8 @@ function integerLiteralKey(decimal: string): string {
   const digits = cleanDigits(decimal);
   try {
     return BigInt(digits).toString();
-  } catch {
+  } catch (error) {
+    if (isStackOverflow(error)) throw error;
     // A spelling the lexer admitted and `BigInt` refuses is a defect, not a
     // program: the spelling keys it, which can only split a group, never merge
     // two.
@@ -51000,7 +51012,8 @@ function writtenZero(expression: Typed.Expr): boolean {
 function isZeroDigits(digits: string): boolean {
   try {
     return BigInt(digits) === 0n;
-  } catch {
+  } catch (error) {
+    if (isStackOverflow(error)) throw error;
     return false;
   }
 }

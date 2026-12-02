@@ -3025,7 +3025,7 @@ describe("a document nested past the compiler's stack (#1318)", () => {
         STANDARD_LIBRARY_PUBLICATION_TIMEOUT_MS,
       );
       expect(reported.map(({ message }) => message)).toEqual([
-        expect.stringContaining("this module nests too deeply for the compiler to read"),
+        expect.stringContaining("the compiler ran out of stack reading this module"),
       ]);
       const shallow = "module Main\n\nlet value: Int = nope\n";
       await solo.client.sendNotification(DidChangeTextDocumentNotification.type, {

@@ -914,33 +914,46 @@ export function compileProject(
     return compileProjectWith(files, options, progress);
   } catch (error) {
     if (!isStackOverflow(error)) throw error;
-    return nestedTooDeeply(files, options, progress.file);
+    return nestedTooDeeply(files, options, progress);
   }
 }
 
-/** The host's file a compile was working on, kept for the report a stack overflow becomes. */
+/**
+ * The host's file a compile was working on, and the module in it once the
+ * file is parsed, kept for the report a stack overflow becomes.
+ */
 interface CompileProgress {
   file?: Source.File;
+  module?: Parsed.Module | undefined;
 }
 
 /**
  * What a compile that ran out of stack answers: no module, and one report at
- * the first line of the host's file it was working on, or of its first file
- * where it was working on none of the host's (a member of `Hex`, or between
- * files).
+ * the header of the module it was working on (`module Name`). While a file is
+ * parsed, that is the file's first header; where the compile was working on
+ * none of the host's files (a member of `Hex`, or between files), its first
+ * file's.
  */
 function nestedTooDeeply(
   files: readonly Source.File[],
   options: ProjectOptions,
-  working: Source.File | undefined,
+  progress: CompileProgress,
 ): CompiledProject {
-  const file = working !== undefined && Number(working.id) < PRELUDE_ID_BASE ? working : files[0];
-  const firstLine = file?.text.search(/\r|\n|$/u) ?? 0;
-  const primary: Source.Span = file?.span(0, firstLine) ?? {
-    fileId: Source.fileId(0),
+  const working = progress.file !== undefined && Number(progress.file.id) < PRELUDE_ID_BASE;
+  const file = working ? progress.file : files[0];
+  const module = working ? progress.module : undefined;
+  let primary: Source.Span = {
+    fileId: file?.id ?? Source.fileId(0),
     start: { offset: 0, line: 0, column: 0 },
     end: { offset: 0, line: 0, column: 0 },
   };
+  if (module !== undefined) {
+    primary = file!.span(module.span.start.offset, module.name.span.end.offset);
+  } else if (file !== undefined) {
+    // The first header, read off the text: the file may not have parsed.
+    const header = /module\s+[^\s;]+/u.exec(file.text);
+    if (header !== null) primary = file.span(header.index, header.index + header[0].length);
+  }
   return {
     modules: [],
     typedModules: [],
@@ -1561,6 +1574,7 @@ function compileProjectWith(
     const isInjected = isPrelude || isRuntimeModule || libraryModuleSet.has(path);
     const source = sources.get(path)!;
     progress.file = source;
+    progress.module = parsed.get(path);
     const parsedModule = parsed.get(path)!;
     const resolvedInput = activePaths.has(path)
       ? parsedModule
@@ -1789,6 +1803,7 @@ function compileProjectWith(
     const unit = byPath.get(path)!;
     const source = sources.get(path)!;
     progress.file = source;
+    progress.module = parsed.get(path);
     const parsedModule = parsed.get(path)!;
     const seat = injectedSeats.get(path);
     if (stage.reused !== undefined) {
@@ -1957,6 +1972,7 @@ function compileProjectWith(
     if (module === undefined) continue;
     const { source, parsed: parsedModule, resolved, typed, core, runtimes } = module;
     progress.file = source;
+    progress.module = parsedModule;
     const { runtimeGlobalsSpecifier } = module;
     const seat = injectedSeats.get(path);
     // Modules §11: a prelude member this module sees as data only is no load
@@ -2645,6 +2661,7 @@ function gatherModules(
   );
   const supplied = moduleFiles.flatMap((source) => {
     progress.file = source;
+    progress.module = undefined;
     return parseFile(applyLayout(lex(source)), source.path).map((parsed) => ({ source, parsed }));
   });
   const adopted = new Set<Parsed.Module>();
@@ -2751,6 +2768,7 @@ function gatherModules(
   // the only package a host compiles as the standard library.
   for (const { source, packageName } of dependencyModules) {
     progress.file = source;
+    progress.module = undefined;
     for (const parsed of parseFile(applyLayout(lex(source)), source.path)) {
       units.push(seat(source, parsed, packageName, undefined, undefined));
     }

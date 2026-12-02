@@ -56,7 +56,7 @@ describe("compileSource", () => {
     const deep = compileSource(1, MAIN + `let x = ${"[".repeat(20_000)}1${"]".repeat(20_000)}\n`);
     expect(deep).toMatchObject({ kind: "compile-failure" });
     expect(deep.diagnostics.map(({ message }) => message)).toEqual([
-      expect.stringContaining("this module nests too deeply for the compiler to read"),
+      expect.stringContaining("the compiler ran out of stack reading this module"),
     ]);
     expect(compileSource(2, MAIN + "export let x: Int = 1\n")).toMatchObject({ kind: "compile-success", diagnostics: [] });
   }, 60_000);

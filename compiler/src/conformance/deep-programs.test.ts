@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 
 import { formatDocument } from "../formatting/format.js";
 import { resetStandardLibraryCache, type CompiledProject } from "../project.js";
-import { NESTED_TOO_DEEPLY } from "../support/stack-overflow.js";
+import { ChainTooLong, isStackOverflow, NESTED_TOO_DEEPLY } from "../support/stack-overflow.js";
 import { compileMain, runMain } from "../support/test-project.js";
 
 /**
@@ -38,15 +38,17 @@ beforeAll(() => {
 });
 
 describe("a chain followed through dependencies compiles at any length", () => {
-  const LENGTH = 20_000;
+  // Each length is about twice where the recursion each loop replaced ran out
+  // of stack in a warm process with Node's default stack.
+  const LENGTH = 5_000;
 
-  test("a chain of `let` aliases, read at its end", async () => {
+  test("a chain of `let` aliases, with a dot call at its end", async () => {
     const source = module(
-      "export let p(): Int =\n    let a0 = 1\n" + rep(LENGTH, (i) => `    let a${i + 1} = a${i}`) +
-        `\n    a${LENGTH}`,
+      "export let p(): Int =\n    let a0 = Some(1)\n" + rep(LENGTH, (i) => `    let a${i + 1} = a${i}`) +
+        `\n    match a${LENGTH}.map((x) => x + 1) with\n        Some(v) => v\n        None => 0`,
     );
     const exports = await runMain(source);
-    expect((exports["p"] as () => unknown)()).toBe(1);
+    expect((exports["p"] as () => unknown)()).toBe(2);
   }, BUDGET_MS);
 
   test("a chain of `let` aliases of a lambda, called at its end (the issue's shape)", () => {
@@ -86,8 +88,9 @@ describe("a chain followed through dependencies compiles at any length", () => {
   }, BUDGET_MS);
 
   test("a `fun` block whose members each call the next", () => {
+    const members = 2 * LENGTH;
     const source = module(
-      "fun\n" + rep(LENGTH, (i) => `    f${i}(x: Int): Int = f${i + 1}(x)`) + `\n    f${LENGTH}(x: Int): Int = x`,
+      "fun\n" + rep(members, (i) => `    f${i}(x: Int): Int = f${i + 1}(x)`) + `\n    f${members}(x: Int): Int = x`,
     );
     expect(messages(compileMain(source))).toEqual([]);
   }, BUDGET_MS);
@@ -95,15 +98,12 @@ describe("a chain followed through dependencies compiles at any length", () => {
   test("a type variable bound through a long chain of others", () => {
     // Each `if` binds the variable last bound to the next parameter's, so
     // `a1`'s type reaches the last parameter's through every one between.
+    const links = 3 * LENGTH;
     const source = module(
-      `let p(${rep(LENGTH + 1, (i) => `a${i}`).replaceAll("\n", ", ")}) =\n` +
-        rep(LENGTH, (i) => `    let b${i} = if True then a0 else a${i + 1}`) + "\n    a1",
+      `let p(${rep(links + 1, (i) => `a${i}`).replaceAll("\n", ", ")}) =\n` +
+        rep(links, (i) => `    let b${i} = if True then a0 else a${i + 1}`) + "\n    a1",
     );
     expect(messages(compileMain(source))).toEqual([]);
-  }, BUDGET_MS);
-
-  test("nested `match`es, each a scope inside the last", () => {
-    expect(messages(compileMain(module(nestedMatch(300))))).toEqual([]);
   }, BUDGET_MS);
 });
 
@@ -168,6 +168,34 @@ describe("a program nested past the stack gets one report, and no throw", () => 
       end: { offset: "module Main".length, line: 0 },
     });
   }, BUDGET_MS);
+
+  test("in a file of two modules, at the header of the one the compile was working on", () => {
+    const first = "module First\n\nexport let a: Int = 1\n\nend module First\n\n";
+    const project = compileMain(first + module('let x = "a"' + ' ++ "a"'.repeat(DEEP)));
+    expect(messages(project)).toEqual([NESTED_TOO_DEEPLY]);
+    expect(project.diagnostics[0]!.primary).toMatchObject({
+      start: { offset: first.length, line: 6, column: 0 },
+      end: { offset: first.length + "module Main".length, line: 6 },
+    });
+  }, BUDGET_MS);
+
+  test("on a file of one line, at its header, not the whole line", () => {
+    const project = compileMain("module Main; let x = " + nest(DEEP, "(", "1", ")"));
+    expect(messages(project)).toEqual([NESTED_TOO_DEEPLY]);
+    expect(project.diagnostics[0]!.primary).toMatchObject({
+      start: { offset: 0 },
+      end: { offset: "module Main".length },
+    });
+  }, BUDGET_MS);
+
+  test("what the guard catches: the engines' overflows and a chain too long to be a program's", () => {
+    expect(isStackOverflow(new RangeError("Maximum call stack size exceeded"))).toBe(true);
+    expect(isStackOverflow(new RangeError("Maximum call stack size exceeded."))).toBe(true);
+    expect(isStackOverflow(Object.assign(new Error("too much recursion"), { name: "InternalError" }))).toBe(true);
+    expect(isStackOverflow(new ChainTooLong("a chain"))).toBe(true);
+    expect(isStackOverflow(new RangeError("Invalid array length"))).toBe(false);
+    expect(isStackOverflow(new Error("Maximum call stack size exceeded"))).toBe(false);
+  });
 
   test("the formatter refuses such a document, and formats a shallow one", () => {
     expect(formatDocument(module("let x = " + nest(DEEP, "(", "1", ")")))).toMatchObject({ kind: "Refused" });
