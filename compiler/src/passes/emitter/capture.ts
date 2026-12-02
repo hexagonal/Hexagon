@@ -143,6 +143,12 @@ export type CapturePlan =
     readonly k: "function";
     readonly p: readonly (number | null)[];
     readonly r: number | null;
+    /**
+     * Set where the declared result is `Unit`: the wrapper discards the
+     * answer and returns `undefined` (Part 6 §3.2, §5.5; #988). `r` alone
+     * cannot say so, since `null` there is also identity.
+     */
+    readonly u?: true;
   };
 
 /** One declared field or constructor slot, under the occurrence's arguments. */
@@ -314,7 +320,14 @@ export class CapturePlans {
         // ones: the wrapper is one function and its arity is the declared one
         // (Part 6 §2), so a parameter that crosses by identity still occupies
         // a slot — as `null`, which is what the interpreter passes through.
-        return { k: "function", p: type.parameters.map(inner), r: inner(type.result) };
+        return {
+          k: "function",
+          p: type.parameters.map(inner),
+          r: inner(type.result),
+          ...(type.result.kind === "Tuple" && type.result.elements.length === 0
+            ? { u: true as const }
+            : {}),
+        };
       case "Nullable": {
         const value = this.planFor(type.value);
         // `Nullable(a)` names one only through `a`, so this is never identity.
@@ -539,6 +552,6 @@ function renderPlan(plan: CapturePlan | undefined): string {
       // `undefined` and would walk at plan zero.
       return `{ k: "function", p: [${
         plan.p.map((slot) => String(slot)).join(", ")
-      }], r: ${plan.r} }`;
+      }], r: ${plan.r}${plan.u === true ? ", u: true" : ""} }`;
   }
 }

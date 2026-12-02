@@ -3770,6 +3770,13 @@ class JavaScriptEmitter {
   readonly #regexLiteralSymbols: ReadonlySet<Resolved.SymbolId>;
   readonly #regexLiterals: string[] = [];
   /**
+   * The call `#emitStatement` is emitting in statement position, where
+   * JavaScript already discards its value, so `#emitCall` writes no `void` for
+   * it (FFI Part 6 §3.2, #988). Identity, not shape: an argument of that call
+   * is in value position and keeps its own discard.
+   */
+  #statementCall: Core.CallExpr | undefined;
+  /**
    * *(#1468, `regex.md` §8.)* The symbols of the two that `compile` binds, whose
    * literals are run while the program is compiled; the sites this module's
    * literals handed to `compile` sit at; and the constants written for them.
@@ -6485,6 +6492,14 @@ class JavaScriptEmitter {
         );
         return `${head} {\n${lines.join("\n")}\n${indent(depth)}}`;
       }
+      // A `Unit` call whose result is discarded (FFI Part 6 §3.2, #988) is the
+      // arrow's one statement, as the extern wrapper writes it: `cb => { cb(1); }`;
+      // so is a `Unit` read, and a `Unit` name answers `Unit` itself.
+      if (this.#unitRead(expression.body) === "unit") return `${head} ${this.#unit}`;
+      if (this.#discardsUnit(expression.body) || this.#unitRead(expression.body) === "statement") {
+        const [statement = ""] = this.#emitStatement(expression.body, depth, evidenceNames);
+        return `${head} { ${statement.trimStart()} }`;
+      }
       return `${head} ${arrowBody(this.#emitExpr(expression.body, depth, evidenceNames))}`;
     }
 
@@ -6530,13 +6545,18 @@ class JavaScriptEmitter {
     // A `Unit`-valued tail is `Unit` position, not value position: the implicit
     // `undefined` a JavaScript function falls off the end with is exactly the
     // value these produce, so they emit as statements (Operators §11.4).
+    // So does a `Unit` call whose result is discarded (FFI Part 6 §3.2, #988):
+    // as a statement, the function answers `undefined` whatever the callee
+    // returned, which is what makes a definition's own `Unit` call exempt.
     if (
       expression.kind === "While" || expression.kind === "For" ||
       expression.kind === "Assignment" ||
-      (expression.kind === "If" && isUnit(expression.type))
+      (expression.kind === "If" && isUnit(expression.type)) ||
+      this.#discardsUnit(expression) || this.#unitRead(expression) === "statement"
     ) {
       return this.#emitStatement(expression, depth, evidenceNames);
     }
+    if (this.#unitRead(expression) === "unit") return [`${indent(depth)}return ${this.#unit};`];
     return [
       `${indent(depth)}return ${this.#emitExpr(expression, depth, evidenceNames)};`,
     ];
@@ -6663,7 +6683,9 @@ class JavaScriptEmitter {
     const widened = silentWidening(expression);
     if (widened !== undefined) return this.#emittedPrecedence(widened);
     // A receiver member's `Unit` call emits under `void` in value position
-    // (`#emitCall`), which binds as a unary operator, not as a call.
+    // (`#emitCall`), which binds as a unary operator, not as a call; so does
+    // any other discarded `Unit` call (#988).
+    if (this.#discardsUnit(expression)) return Precedence.Unary;
     if (
       expression.kind === "Call" && expression.callee.kind === "Name" &&
       this.#symbols.get(expression.callee.symbol)?.receiver !== undefined &&
@@ -6717,7 +6739,14 @@ class JavaScriptEmitter {
           ? this.#receiverCall(expression, depth, evidenceNames)
           : undefined;
         if (receiver !== undefined) return [`${indent(depth)}${receiver.text};`];
-        const emitted = this.#emitExpr(expression, depth, evidenceNames);
+        const outer = this.#statementCall;
+        this.#statementCall = expression.kind === "Call" ? expression : undefined;
+        let emitted: string;
+        try {
+          emitted = this.#emitExpr(expression, depth, evidenceNames);
+        } finally {
+          this.#statementCall = outer;
+        }
         // A record literal is the one emission that starts with `{`, where a
         // JavaScript statement begins a *block*: `{ name: value };` parses as a
         // labelled statement and evaluates something else entirely, or fails to
@@ -7097,8 +7126,12 @@ class JavaScriptEmitter {
     // (#1272). Only below the arms above: an intrinsic is never constrained,
     // and a released or ignored call is decided on the call as written.
     const call = this.#hoistedCalleeEvidence(expression);
+    // FFI Part 6 §3.2's discard (#988), decided on the call as written: a
+    // `Unit` call whose callee may answer something else answers `undefined`
+    // in value position. In statement position JavaScript discards already.
+    const discard = expression !== this.#statementCall && this.#discardsUnit(expression);
     const member = this.#memberCall(call, depth, evidenceNames);
-    if (member !== undefined) return member;
+    if (member !== undefined) return discard ? `void ${member}` : member;
     const receiver = this.#receiverCall(call, depth, evidenceNames);
     if (receiver !== undefined) {
       // Value position (Statements §3.3): a `Unit` row's value is `Unit`'s own
@@ -7135,7 +7168,68 @@ class JavaScriptEmitter {
         ...this.#evidenceArguments(call.evidence, call.span, evidenceNames),
       );
     }
-    return `${callee}(${arguments_.join(", ")})`;
+    const text = `${callee}(${arguments_.join(", ")})`;
+    return discard ? `void ${text}` : text;
+  }
+
+  /**
+   * A `Unit`-typed **read** in a function's tail, which answers `undefined`
+   * rather than what it reads (#988): a `Unit` read at a concrete `Unit` type
+   * can hold something else only where generic code built it from a foreign
+   * function's results (FFI Part 6 §3.2's named limit), and a function whose
+   * result is `Unit` still returns nothing. A name reads nothing worth keeping,
+   * so it answers `Unit` itself; a field, a tuple slot or an element is read
+   * as a statement, which keeps whatever its read does.
+   */
+  #unitRead(expression: Core.Expr): "unit" | "statement" | undefined {
+    if (!isUnit(expression.type)) return undefined;
+    if (expression.kind === "Name") return "unit";
+    return expression.kind === "FieldAccess" || expression.kind === "TupleAccess" ||
+        expression.kind === "Index"
+      ? "statement"
+      : undefined;
+  }
+
+  /**
+   * Whether this call's `Unit` result must be discarded where its value is
+   * used (FFI Part 6 §3.2, #988): every call Hexagon types `Unit` discards,
+   * except where the callee is known to answer `undefined`, which makes the
+   * discard pointless.
+   *
+   * Known to answer `undefined`:
+   * - a Hexagon **function definition** (`Symbol.definition`) whose own result
+   *   is `Unit` — not a type variable instantiated at `Unit` here. Its body's
+   *   tail is a `Unit` position, and every `Unit` tail falls off the end,
+   *   returns `Unit` itself, or returns a call this same rule exempts
+   *   (`#emitReturn`), so it returns nothing whatever the body calls;
+   * - an `extern fun` row whose result is `Unit`: its binding is always the
+   *   module-level wrapper whose body is the statement `{ call; }`;
+   * - an intrinsic door in `UNIT_ANSWERING_DOORS`, whose lowering the compiler
+   *   writes and which was read to answer `undefined`;
+   * - a receiver member's `Unit` row and the prelude's `ignore`, which discard
+   *   at their own seats (`#emitCall`).
+   *
+   * Everything else may hold a foreign function and so discards: a parameter,
+   * a `let` bound to a value, a field, a call's result, a constraint member
+   * (whose honor may be any value), a generic function whose result is a
+   * variable.
+   */
+  #discardsUnit(expression: Core.Expr): boolean {
+    if (expression.kind !== "Call" || !isUnit(expression.type)) return false;
+    if (expression.reading === true || this.#ignoreOperand(expression) !== undefined) {
+      return false;
+    }
+    if (this.#inlinedIntrinsic(expression) !== undefined) return false;
+    const callee = expression.callee;
+    if (callee.kind !== "Name") return true;
+    const symbol = this.#symbols.get(callee.symbol);
+    if (symbol === undefined) return true;
+    if (symbol.receiver !== undefined) return false;
+    const type = symbol.scheme.type;
+    if (type.kind !== "Function" || !isUnit(type.result)) return true;
+    if (expression.arguments.length !== type.parameters.length) return true;
+    if (symbol.intrinsic !== undefined) return !UNIT_ANSWERING_DOORS.has(symbol.intrinsic);
+    return !(symbol.definition === true || symbol.kind === "extern");
   }
 
   /**
@@ -8548,8 +8642,10 @@ class JavaScriptEmitter {
     switch (pattern.kind) {
       case "Wildcard":
         return { tests: [], bindings: [] };
+      // Irrefutable (Pattern Matching §3): `()` tests nothing, so a `Unit`
+      // value is never observed (#988).
       case "Unit":
-        return { tests: [`${value} === undefined`], bindings: [] };
+        return { tests: [], bindings: [] };
       case "As": {
         const nested = this.#emitPatternPlan(
           pattern.pattern,
@@ -16760,6 +16856,10 @@ function renderHelper(
         `          __passed.push(__slot === null ? __argument : ${name}(__plans, __slot, __argument));`,
         "        }",
         "        const __answer = __from(...__passed);",
+        // Part 6 §3.2 and §5.5: "`Unit` discards" (#988). The answer is
+        // dropped, so a foreign function declared `-> Unit` that returns
+        // something answers `undefined` here, as a direct call's would.
+        "        if (__signature.u === true) return;",
         `        return __signature.r === null ? __answer : ${name}(__plans, __signature.r, __answer);`,
         "      };",
         // The declared arity as an observable face (§2).
@@ -17710,6 +17810,16 @@ const NATIVE_HAS: InlinedIntrinsic = {
  * verbatim: the operands are evaluated as often and in the order the call
  * evaluated them.
  */
+/**
+ * The intrinsic doors whose result is `Unit` and whose lowering answers
+ * `undefined`, each read for it (#988): `debugLog`'s sink call is a statement
+ * body, `stdioPause`'s wait is a statement body, and `bufferWrite`'s comma
+ * expression ends in `Unit`. A call to one needs no discard (FFI Part 6 §3.2).
+ * A door missing here is discarded at its calls, which is always correct, so a
+ * new `Unit` door costs a `void` until its lowering is read and it is listed.
+ */
+const UNIT_ANSWERING_DOORS: ReadonlySet<string> = new Set(["debugLog", "stdioPause", "bufferWrite"]);
+
 const INLINED_INTRINSICS: ReadonlyMap<string, InlinedIntrinsic> = new Map([
   ["intToInt32", {
     precedence: Precedence.BitwiseOr,

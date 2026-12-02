@@ -4083,6 +4083,7 @@ class Resolver {
         this.#pending.push({ name: item.name, kind: "let", ...(item.widens === undefined ? {} : { door: true as const }) });
         const value = this.#resolveExpr(Parsed.unwrapBindingValue(item.value), scope);
         this.#pending.pop();
+        if (value.kind === "Lambda") this.#markDefinition(binding.symbol);
 
         // Preserve the first valid meaning after an error instead of allowing
         // a rejected rebinding to change how subsequent names resolve.
@@ -4398,6 +4399,7 @@ class Resolver {
         this.#currentFunctions.push(binding.symbol);
         const value = this.#resolveLambda(item.value, scope);
         this.#currentFunctions.pop();
+        this.#markDefinition(binding.symbol);
 
         return {
           kind: "Fun",
@@ -8586,6 +8588,12 @@ class Resolver {
       primary: name.span,
       labels: [{ span: previous.bindingSpan, message: "previous binding" }],
     });
+  }
+
+  /** See `Resolved.Symbol.definition` (#988). */
+  #markDefinition(id: Resolved.SymbolId): void {
+    const symbol = this.#symbols.get(id);
+    if (symbol !== undefined) this.#symbols.set(id, { ...symbol, definition: true });
   }
 
   #symbol(id: Resolved.SymbolId): Resolved.Symbol {
