@@ -76,7 +76,7 @@ Envelope(Header(id) as h, body)
 (a, _, (b, c)) -- nesting includes tuples in tuples
 ```
 
-Arity must equal the tuple's arity (Products §2.1 report shape). `(p)` is **grouping**, exactly as in expressions — there are no 1-tuples, so no ambiguity. `()` is the arity-0 case of this form: the empty-tuple pattern, `Unit`'s sole pattern, irrefutable because all zero of its components are *(reclassified 2026-07-30, #159 — formerly a dedicated "Unit pattern"; Products §2.7)*.
+Arity must equal the tuple's arity (Products §2.1 report shape). `(p)` is **grouping**, exactly as in expressions — there are no 1-tuples, so no ambiguity. `()` is the arity-0 case of this form: the empty-tuple pattern, `Unit`'s sole pattern, irrefutable because all zero of its components are *(reclassified 2026-07-30, #159 — formerly a dedicated "Unit pattern"; Products §2.7)*. With no components it has nothing to test, and its emission tests nothing wherever it stands — a `match` arm, inside a tuple, record or constructor pattern, an or-pattern's alternative, `let ()`, a parameter, a `for` head — so no `Unit` value is ever inspected (FFI Part 6 §3.2) *(#988)*.
 
 ### 2.4 Record patterns — open, with punning
 
@@ -712,6 +712,7 @@ The tiers are judged per constructor occurrence — a nested witness may print a
 | *(#1573)* A `match` head ends with its closing word: `match e with`; it may be carried across lines up to `with` (Lexer & Layout §2.4), and its scrutinee begins on the `match`'s line; the arms stay an indented block, one to a line, with no leading `\|`; the match function holds nothing and takes no `with`; a head without its `with` is refused at the `match`, and a match function written `match with` is told it is a bare `match` | §6.1, §6.7, §12 |
 | A position only a literal pattern touches (#1637, ruled 2026-11-24): a number type a bare integer literal pattern tests and no line of the function settles, a parameter's whole type or part of it, is an `Int` where the function generalizes, never quantified; a caller's other number is the mismatch at the call, labelled at the parameter with the type to write; a position that cannot be an `Int` refuses the literal, naming the parameter's type and, where it can be offered, the guard; the guard and `x == 1` stay generic | §2.5, §12; Numeric Literals §4 |
 | A bare integer literal at `Rat` (#1638, ruled 2026-11-24): a bare integer literal is a pattern at canonical prelude `Rat`, named by identity, as at `Dec`; `k` is the fraction `k//1` and `-k` is `-k//1`, tested, covered and emitted as that fraction, so `1` and `1//1` are one case and no dictionary runs; sound because the compiler computes `Eq<Rat>` on the canonical top and bottom; a literal beyond the safe-integer range is refused naming `kn//1`; decimal-point and `d` literals stay the ordinary mismatch; a user's `Num`/`Eq` type, one named `Rat` included, keeps the guard | §2.5, §2.10, §4, §7.1, §7.2, §8, §12; `rat.md` §3 |
+| `()` tests nothing (#988): irrefutable at zero components, it emits no test in any position — a `match` arm, inside a tuple, record or constructor pattern, an or-pattern, `let`, a parameter, a `for` head — so no `Unit` value is inspected | §2.3; FFI Part 6 §3.2 |
 
 ---
 

@@ -35,7 +35,7 @@ The direct cases cross unchanged:
 | `BigInt` | `bigint` | `bigint` |
 | `Bool` | `boolean` | `boolean` |
 | `String` | `string` | `string` |
-| `Unit` result | `undefined` | `void` |
+| `Unit` result | any value, discarded | `void` |
 
 An extern annotation does not request a hidden numeric guard:
 
