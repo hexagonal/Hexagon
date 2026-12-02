@@ -351,6 +351,10 @@ export interface Symbol {
   readonly receiver?: Resolved.ReceiverLinkage;
   /** See `Resolved.Symbol.intrinsic` — a door row's key, for inline lowering. */
   readonly intrinsic?: string;
+  /** See `Resolved.Symbol.definition` — bound to a Hexagon function definition (#988). */
+  readonly definition?: true;
+  /** See `Resolved.Symbol.externFun` — bound by an `extern fun` row (#988). */
+  readonly externFun?: true;
 }
 
 export interface Binding {

@@ -636,7 +636,9 @@ describe("emitJavaScript", () => {
     const unit = emitJavaScript(coreSource(
       'fun describe(value: Unit): String = match value with\n    () => "unit"',
     )).text;
-    expect(unit).toContain("if (__match === undefined)");
+    // `()` is irrefutable (Pattern Matching §3) and tests nothing (#988).
+    expect(unit).toContain("if (true)");
+    expect(unit).not.toContain("=== undefined");
 
     const shape = emitJavaScript(coreSource(
       "union Shape = Circle(radius: Float) | Point\n" +

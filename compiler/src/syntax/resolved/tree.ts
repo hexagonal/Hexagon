@@ -446,6 +446,28 @@ export interface Symbol {
    * key too.
    */
   readonly intrinsic?: string;
+  /**
+   * Set on a binding whose value is a Hexagon **function definition**: a
+   * `fun` member, or a `let` whose right-hand side is a lambda (`let f(x) =
+   * …`, `let f = x => …`). Never on an extern row, a parameter, a pattern
+   * binder, or a `let` bound to any other value, which may hold a foreign
+   * function.
+   *
+   * The emitter reads it at a call whose type is `Unit` (FFI Part 6 §3.2,
+   * #988): a definition whose own result is `Unit` returns `undefined`, so
+   * its call needs no discard, where any other callee's result is discarded.
+   * It rides the *symbol* for `receiver`'s reason: the call may be in an
+   * importer, which holds symbols rather than items.
+   */
+  readonly definition?: true;
+  /**
+   * Set on the binding an `extern fun` row introduces, and on nothing else of
+   * kind `extern` (an `extern let` has that kind too). A row whose result is
+   * `Unit` always binds the module-level wrapper `{ call; }`, so its call
+   * needs no discard (FFI Part 6 §3.2, #988). Rides the symbol for
+   * `definition`'s reason.
+   */
+  readonly externFun?: true;
 }
 
 /** FFI Part 5 §1's receiver member forms (#982). */

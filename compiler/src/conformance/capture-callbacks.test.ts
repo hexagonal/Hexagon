@@ -148,13 +148,14 @@ describe("the plan a callback signature compiles to (§5.4's function clause)", 
   /**
    * The node and nothing beside it: one `function` row naming its declared
    * slots, and the `array` row one of them points at. `p`'s length is the
-   * declared arity (Part 6 §2) whether or not a slot is walked, and `r: null`
-   * is the `Unit` result crossing by identity.
+   * declared arity (Part 6 §2) whether or not a slot is walked, `r: null` is
+   * a result that names no captured collection, and `u: true` marks it `Unit`,
+   * which the wrapper discards (§3.2, §5.5; #988).
    */
   test("a callback parameter compiles to a `function` node over its slots", () => {
     expect(plans('extern from "f"\n    fun on(cb: Array(Int) -> Unit) ->! Unit\n'))
       .toEqual([
-        '{ k: "function", p: [1], r: null },',
+        '{ k: "function", p: [1], r: null, u: true },',
         '{ k: "array", e: null },',
       ]);
   });
