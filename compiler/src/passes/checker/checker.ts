@@ -6100,7 +6100,8 @@ class Checker {
    * §3.4): a knot member's wait for its knot, and so do those of a lambda its
    * value hands back, whose parameters are the member's (`result`), sunk to
    * the knot's level as a held lambda's are; any other settles now, unless its
-   * calls reach a sibling's colour, when it is held by that knot. Returns each
+   * calls reach a sibling's colour, when it is held by that knot, the innermost
+   * where they reach knots that nest (`#holdingKnot`). Returns each
    * colour's arrow. A method of its own, so the recursion through nested
    * lambdas (`#inferExpr`) carries none of it on the stack.
    */
@@ -29662,11 +29663,16 @@ class Checker {
   }
 
   /**
-   * The outermost open knot whose colours this lambda's calls reach, if any
-   * *(#947)* — the one whose close decides them all.
+   * The innermost open knot whose colours this lambda's calls reach, if any
+   * *(#947, #1659)*. To a nested knot an enclosing knot's colour is one more
+   * colour decided later, which its members conduct, as they do when they
+   * call the enclosing member themselves. Held by an enclosing knot instead,
+   * the lambda would make the inner member that runs it a colour of that
+   * knot while its frame stays the inner knot's: the inner close would skip
+   * the edge (`#conduct`'s held dependency) and no close would read it again.
    */
   #holdingKnot(frame: EffectFrame): Knot | undefined {
-    for (const knot of this.#knots) {
+    for (const knot of [...this.#knots].reverse()) {
       if (frame.absorbed.some(({ effect }) => this.#knotColour(knot, effect))) return knot;
     }
     return undefined;
@@ -30184,7 +30190,11 @@ class Checker {
       }
       if (!this.#isDependency(frame, now)) continue;
       // A knot's colour, or one the body's own colour already joined: the body
-      // follows it too.
+      // follows it too. An own colour an enclosing open knot already counts as
+      // its own is skipped, and that knot decides it. No edge is lost only
+      // because a lambda inside this knot whose calls reach it is held here,
+      // the innermost knot it reaches, never by an enclosing one
+      // (`#holdingKnot`, #1659).
       const at = this.#prune(frame.own);
       if (at.kind === "Variable" && !this.#heldDependency(at)) this.#unify(at, this.#join([at, now]), span);
     }
