@@ -460,6 +460,14 @@ export interface Symbol {
    * importer, which holds symbols rather than items.
    */
   readonly definition?: true;
+  /**
+   * Set on the binding an `extern fun` row introduces, and on nothing else of
+   * kind `extern` (an `extern let` has that kind too). A row whose result is
+   * `Unit` always binds the module-level wrapper `{ call; }`, so its call
+   * needs no discard (FFI Part 6 §3.2, #988). Rides the symbol for
+   * `definition`'s reason.
+   */
+  readonly externFun?: true;
 }
 
 /** FFI Part 5 §1's receiver member forms (#982). */

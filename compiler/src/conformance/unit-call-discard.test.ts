@@ -382,6 +382,102 @@ export let visibleToJs: JsValue = JsValue.from(us)
   });
 });
 
+describe("an `extern let` is no callable, whatever spells its type", () => {
+  // FFI Part 6 §2.4: an extern `let` whose declared type is a function type is
+  // a hard error. An alias, plain, generic or imported, is that type too. Its
+  // binding is the raw import, never `extern fun`'s discarding wrapper, so a
+  // call of it is not exempt: the refused module still emits the discard.
+  const ALIASED: Files = [
+    ["/main.hex", `module Main
+import Lib
+type F = Int ->! Unit
+type Cb(a) = a ->! Unit
+extern from "world"
+    let cbv: F
+    let cbg: Cb(Int)
+    let cbl: Lib.G
+    fun lit(k: Int ->! Unit) ->! JsValue
+let u: Unit = cbv!(1)
+let w(x: Int): Unit = cbg!(x)
+export let handed: JsValue = lit!(w)
+`],
+    ["/Lib.hex", "module Lib\nexport type G = Int ->! Unit\n"],
+  ];
+
+  test("an alias of a function type is refused as the written-out arrow is", () => {
+    const project = compileFiles(ALIASED);
+    expect(project.diagnostics.map(({ message }) => message)).toEqual([
+      "extern callable declarations use `fun`; `F` is a function type, so the binding is callable — " +
+        "write `fun cbv(…)` with that type's parameters, arrow and result",
+      "extern callable declarations use `fun`; `Cb(Int)` is a function type, so the binding is callable — " +
+        "write `fun cbg(…)` with that type's parameters, arrow and result",
+      "extern callable declarations use `fun`; `Lib.G` is a function type, so the binding is callable — " +
+        "write `fun cbl(…)` with that type's parameters, arrow and result",
+    ]);
+    const javascript = project.modules.find(({ source }) => source.path === "/main.hex")!.javascript.text;
+    expect(line(javascript, "u")).toBe("const u = void cbv(1);");
+    expect(line(javascript, "w")).toBe("const w = x => { cbg(x); };");
+  });
+
+  test("a `Nullable` of one stays a value", () => {
+    expect(compileFiles([["/main.hex", `module Main
+type F = Int ->! Unit
+extern from "world"
+    let maybe: Nullable(F)
+`]]).diagnostics).toEqual([]);
+  });
+});
+
+describe("the discard is written once", () => {
+  test("`ignore` of a discarded call, and `let ()` over one", async () => {
+    const source = `module Main
+
+${EXTERNS}
+let g = mk!()
+export let lam: Int ->! Unit = x => ignore(g!(x))
+let s(x: Int): Int =
+    let () = g!(x)
+    x
+export let n: Int = s!(1)
+`;
+    const javascript = emitted([["/main.hex", source]]);
+    expect(line(javascript, "lam")).toBe("const lam = x => void g(x);");
+    expect(javascript).toContain("const s = x => {\n  g(x);\n  return x;\n};");
+    const main = await run([["/main.hex", source]], { world: WORLD });
+    expect((main.lam as (x: number) => unknown)(1)).toBeUndefined();
+    expect(main.n).toBe(1);
+  });
+});
+
+describe("a `widens` door typed `Unit` is a definition", () => {
+  test("its direct call is exempt, and it answers `undefined`", async () => {
+    const files: Files = [
+      ["/main.hex", `module Main
+import Lib
+extern from "world"
+    fun mk() ->! (Int ->! Unit)
+export union Tag = Tag(n: Int)
+let g = mk!()
+widens Lib.put(x: Tag, k: Int): Unit = g!(k)
+honor Lib.Sink<Tag> =
+    put = widened
+let t = Tag(1)
+let k: Int = 2
+export let viaDoor: Unit = put!(t, k)
+export let viaMember: Unit = Lib.put!(t, 3)
+`],
+      ["/Lib.hex", "module Lib\nexport constraint Sink<a> =\n    put(x: a, k: Nat) ->! Unit\n"],
+    ];
+    const javascript = emitted(files);
+    expect(line(javascript, "put")).toBe("const put = (x, k) => { g(k); };");
+    expect(line(javascript, "viaDoor")).toBe("const viaDoor = put(t, k);");
+    expect(line(javascript, "viaMember")).toBe("const viaMember = void __Sink_Tag_put(t, 3);");
+    const main = await run(files, { world: WORLD });
+    expect(main.viaDoor).toBeUndefined();
+    expect(main.viaMember).toBeUndefined();
+  });
+});
+
 /**
  * The controls: every call here is exempt, so the module's JavaScript is the
  * text main emitted before #988, byte for byte.

@@ -4924,6 +4924,9 @@ class JavaScriptEmitter {
       // every evidence entry an *unresolved* dictionary — is the second guard:
       // a pattern that reads through but whose reference discharged its evidence
       // never takes the bare branch anyway.
+      // `let () = e` binds nothing and tests nothing (Pattern Matching §3), so
+      // `e` is in statement position: a `Unit` call there is the bare call (#988).
+      if (item.pattern.kind === "Unit") return this.#emitStatement(item.value, depth, evidenceNames);
       const value = this.#emitExpr(
         item.value,
         depth,
@@ -4940,7 +4943,6 @@ class JavaScriptEmitter {
           ...this.#emitAlternativeBindings(item.pattern, alternatives, matchName, depth, evidenceNames),
         ];
       }
-      if (item.pattern.kind === "Unit") return [`${prefix}${value};`];
       // Collections Part 3 §3.6's shape, at the `let` seat — which is also the
       // parameter-destructure seat, since a pattern parameter is lowered to a
       // fresh binder plus this item (Statements §5.2).
@@ -7088,6 +7090,11 @@ class JavaScriptEmitter {
     // expression form is itself a `void`, composes as `void (void (count = 1))`
     // rather than running the two together.
     const ignored = this.#ignoreOperand(expression);
+    // A discarded `Unit` call already answers `undefined` under its own
+    // `void` (#988), so `ignore` adds nothing to it.
+    if (ignored !== undefined && this.#discardsUnit(ignored)) {
+      return this.#emitExpr(ignored, depth, evidenceNames);
+    }
     if (ignored !== undefined) {
       return `void ${
         this.#emitOperand(ignored, Precedence.Unary, depth, evidenceNames, true)
@@ -7202,8 +7209,9 @@ class JavaScriptEmitter {
    *   tail is a `Unit` position, and every `Unit` tail falls off the end,
    *   returns `Unit` itself, or returns a call this same rule exempts
    *   (`#emitReturn`), so it returns nothing whatever the body calls;
-   * - an `extern fun` row whose result is `Unit`: its binding is always the
-   *   module-level wrapper whose body is the statement `{ call; }`;
+   * - an `extern fun` row (`Symbol.externFun`) whose result is `Unit`: its
+   *   binding is always the module-level wrapper whose body is the statement
+   *   `{ call; }`. Not an `extern let`, whose binding is the raw import;
    * - an intrinsic door in `UNIT_ANSWERING_DOORS`, whose lowering the compiler
    *   writes and which was read to answer `undefined`;
    * - a receiver member's `Unit` row and the prelude's `ignore`, which discard
@@ -7215,6 +7223,8 @@ class JavaScriptEmitter {
    * variable.
    */
   #discardsUnit(expression: Core.Expr): boolean {
+    // Only a `Call`: a `ConstraintCall` is never typed `Unit`, which
+    // `#emitConstraintCall` asserts.
     if (expression.kind !== "Call" || !isUnit(expression.type)) return false;
     if (expression.reading === true || this.#ignoreOperand(expression) !== undefined) {
       return false;
@@ -7229,7 +7239,7 @@ class JavaScriptEmitter {
     if (type.kind !== "Function" || !isUnit(type.result)) return true;
     if (expression.arguments.length !== type.parameters.length) return true;
     if (symbol.intrinsic !== undefined) return !UNIT_ANSWERING_DOORS.has(symbol.intrinsic);
-    return !(symbol.definition === true || symbol.kind === "extern");
+    return !(symbol.definition === true || symbol.externFun === true);
   }
 
   /**
@@ -9216,6 +9226,16 @@ class JavaScriptEmitter {
     depth: number,
     evidenceNames: EvidenceNames,
   ): string {
+    // FFI Part 6 §3.2's discard (#988) is decided for `Call` nodes alone
+    // (`#discardsUnit`). A `ConstraintCall` is an operator face, whose result
+    // is its subject or a `Bool`/`Ordering`, and no `Num`, `Concat` or `Bitwise`
+    // instance at `Unit` can exist (their homes are closed), so none is ever
+    // typed `Unit`. Should one arrive, its result would escape undiscarded.
+    if (isUnit(expression.type)) {
+      throw new Error(
+        `internal error: an operator face \`${expression.member}\` typed \`Unit\` reached emission undiscarded`,
+      );
+    }
     // Emitted only on the routes that print them as call arguments: the
     // inlined operator below emits each operand itself, and emitting them here
     // too would double the work at every level of a chain.

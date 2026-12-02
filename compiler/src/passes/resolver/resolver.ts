@@ -3086,6 +3086,9 @@ class Resolver {
           }
         }
         const binding = this.#declare(declaration.localName, kind);
+        if (declaration.kind === "ExternFun") {
+          this.#symbols.set(binding.symbol, { ...this.#symbol(binding.symbol), externFun: true });
+        }
         if (declaration.kind === "ExternFun" && declaration.owner !== undefined) {
           this.#classMemberOwners.set(binding.symbol, declaration.owner.localName.text);
         }
@@ -3821,6 +3824,9 @@ class Resolver {
           }
           const binding = this.#predeclaredBindings.get(declaration) ??
             this.#declare(declaration.localName, externBindingKind(item.specifier));
+          if (declaration.kind === "ExternFun") {
+            this.#symbols.set(binding.symbol, { ...this.#symbol(binding.symbol), externFun: true });
+          }
           const common = {
             exported: declaration.exported,
             default: declaration.default,
@@ -3830,11 +3836,23 @@ class Resolver {
             span: declaration.span,
           };
           if (declaration.kind === "ExternLet") {
-            return {
-              kind: "ExternLet",
-              ...common,
-              annotation: this.#resolveTypeAnnotation(declaration.annotation),
-            };
+            const annotation = this.#resolveTypeAnnotation(declaration.annotation);
+            // FFI Part 6 §2.4: an extern `let` whose declared type is a
+            // function type is a hard error. The parser refuses the written-out
+            // arrow; an alias reaches here, where it has been expanded (#988).
+            if (annotation.kind === "Function" && declaration.annotation.kind !== "Function") {
+              const { start, end } = declaration.annotation.span;
+              const written = this.#text?.slice(start.offset, end.offset);
+              this.#diagnostics.add({
+                severity: "error",
+                message: "extern callable declarations use `fun`; " +
+                  (written === undefined ? "this binding's type" : `\`${written}\``) +
+                  " is a function type, so the binding is callable — write " +
+                  `\`fun ${declaration.localName.text}(…)\` with that type's parameters, arrow and result`,
+                primary: declaration.annotation.span,
+              });
+            }
+            return { kind: "ExternLet", ...common, annotation };
           }
           const parameters = declaration.parameters.map((parameter) => ({
             ...this.#declare(parameter.name, "parameter"),
