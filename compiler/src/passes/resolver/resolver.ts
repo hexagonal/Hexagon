@@ -6387,7 +6387,15 @@ class Resolver {
   #resolveAssert(expression: Parsed.AssertExpr, scope: Scope): Resolved.Expr {
     const keyword = expression.keyword;
     const unwritten = { ...keyword, end: keyword.start };
-    const written = expression.condition;
+    // The whole condition: through parentheses, and a block that holds it alone.
+    let written = expression.condition;
+    for (;;) {
+      if (written.kind === "Group") written = written.expression;
+      else if (written.kind === "Block" && written.items.length === 1 && written.items[0]!.kind === "ExprItem") {
+        written = written.items[0]!.expression;
+      } else break;
+    }
+    if (written.kind !== "Tuple") written = expression.condition;
     let condition: Resolved.Expr;
     if (written.kind === "Tuple" && written.elements.length > 1) {
       const kept = this.#text?.slice(written.elements[0]!.span.start.offset, written.elements[0]!.span.end.offset);
@@ -6398,7 +6406,7 @@ class Resolver {
         ...(kept === undefined ? {} : {
           fixes: [{
             message: `keep the condition: \`assert ${kept}\``,
-            edits: [{ span: { ...written.span, start: keyword.end }, replacement: ` ${kept}` }],
+            edits: [{ span: { ...expression.condition.span, start: keyword.end }, replacement: ` ${kept}` }],
           }],
         }),
       });

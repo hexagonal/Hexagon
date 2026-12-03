@@ -8630,7 +8630,7 @@ class Parser {
   }
 
   /**
-   * `… |> assert`, a pipe stage that is the form (Exceptions §8.9's row): the
+   * `… |> assert`, a pipe stage that is the form (Exceptions §9's row): the
    * no-condition error, with the fixit that writes the word before the pipe it
    * ends, `xs |> isSorted |> assert` becoming `assert xs |> isSorted`. Answers
    * the stage, an error node, where the stage is that word alone.
@@ -8641,12 +8641,13 @@ class Parser {
     if (after === undefined || after.kind === "VOpen" || bodyStarts.has(after.kind)) return undefined;
     const keyword = this.#advance();
     const written = this.#text.slice(left.span.start.offset, pipe.span.start.offset).trimEnd();
+    const shown = written.replace(/\s+/gu, " ");
     this.#diagnostics.add({
       severity: "error",
       message: ASSERT_WITHOUT_CONDITION,
       primary: keyword.span,
       fixes: [{
-        message: `write \`assert\` before the pipe: \`assert ${written}\``,
+        message: `write \`assert\` before the pipe: \`assert ${shown}\``,
         edits: [{ span: spanFrom(left.span, keyword.span), replacement: `assert ${written}` }],
       }],
     });

@@ -1775,6 +1775,8 @@ describe("operators and forbidden runs (spec/lexer.md §8)", () => {
     expect(await scope("let x = assume parse^(text)", "assume")).toBe("keyword.control.hexagon");
     expect(await scope("let x = assert n > 0", "assert")).toBe("keyword.control.hexagon");
     expect(await scope("let x = Checks.assert(n)", "assert")).not.toBe("keyword.control.hexagon");
+    expect(await scope("record R = {assert: Bool}", "assert")).toBe("variable.parameter.hexagon");
+    expect(await scope("let r = {assert = True}", "assert")).toBe("variable.other.hexagon");
   });
 
   it("rejects characters §8.3 gives no token", async () => {

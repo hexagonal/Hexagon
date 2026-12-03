@@ -181,6 +181,31 @@ describe("Exceptions §8.7: the text is the condition on one line", () => {
     expect(thrownBy(exports, "pairs", 2)?.message).toBe("(n, 1) == (1, n), at main.hex:4:34");
   });
 
+  test("every spelling of a line break in a string is written `\\n`, a nested string's too", async () => {
+    const exports = await run(
+      "export let crlf(n: Int): Unit = assert \"a\r\nb\" == \"\"\n" +
+        "export let cr(n: Int): Unit = assert \"a\rb\" == \"\"\n" +
+        "export let nested(n: Int): Unit = assert \"a${ \"x\ny${n}\" }b\" == \"\"\n" +
+        "export let tail(n: Int): Unit = assert \"a${n}\nb\" == \"\"\n",
+    );
+    expect(thrownBy(exports, "crlf", 1)?.message).toBe("\"a\\nb\" == \"\", at main.hex:3:33");
+    expect(thrownBy(exports, "cr", 1)?.message).toBe("\"a\\nb\" == \"\", at main.hex:5:31");
+    expect(thrownBy(exports, "nested", 1)?.message).toBe("\"a${ \"x\\ny${n}\" }b\" == \"\", at main.hex:7:35");
+    expect(thrownBy(exports, "tail", 1)?.message).toBe("\"a${n}\\nb\" == \"\", at main.hex:9:33");
+  });
+
+  test("a hole's tokens that touch still touch, its gaps are one space, and a comment in it is a gap", async () => {
+    const exports = await run(
+      "export let check(n: Int): Unit = assert \"a${n+1}b${ n  +  1 }c${n}d${ n {- } -} }\" == \"\"\n",
+    );
+    expect(thrownBy(exports, "check", 1)?.message)
+      .toBe("\"a${n+1}b${ n + 1 }c${n}d${ n }\" == \"\", at main.hex:3:34");
+  });
+
+  test("an empty hole is the string's own report, and the form reads past it", () => {
+    expect(messages("let c(n: Int): Unit = assert \"a${}b${ }\" == \"\"\n").length).toBeGreaterThan(0);
+  });
+
   test("the column counts UTF-16 code units, from 1", async () => {
     const exports = await run("export let check(n: Int): Unit = if \"😀\" == \"\" then () else assert n > 0\n");
     expect(thrownBy(exports, "check", 0)?.message).toBe("n > 0, at main.hex:3:61");
@@ -218,6 +243,20 @@ describe("Exceptions §8.7: the place is the file's path from its package's dire
     expect(javascript).toContain("\"n > 0, at Acme/src/Geometry.hex:3:34\"");
   });
 
+  test("a directory written with a trailing slash names the same path", () => {
+    const javascript = compileFiles([["/home/a/proj/src/main.hex", text("export let c(n: Int): Unit = assert n > 0\n")]], {
+      directory: "/home/a/proj/",
+    }).modules.find(({ name }) => name === "Main")!.javascript.text;
+    expect(javascript).toContain("\"n > 0, at src/main.hex:3:30\"");
+  });
+
+  test("a file outside the directory, even one sharing its prefix, is named by the host's path", () => {
+    const javascript = compileFiles([["/home/a/proj2/main.hex", text("export let c(n: Int): Unit = assert n > 0\n")]], {
+      directory: "/home/a/proj",
+    }).modules.find(({ name }) => name === "Main")!.javascript.text;
+    expect(javascript).toContain("\"n > 0, at home/a/proj2/main.hex:3:30\"");
+  });
+
   test("a source with no file is named as the host names it", () => {
     const javascript = compileFiles([["/main.hex", text("export let c(n: Int): Unit = assert n > 0\n")]])
       .modules.find(({ name }) => name === "Main")!.javascript.text;
@@ -242,6 +281,23 @@ describe("Exceptions §9: the reports", () => {
     ]]);
   });
 
+  test("a pipe stage that has its condition, or an `assert` after another operator, takes no pipe fixit", () => {
+    expect(repairs("let c(n: Bool): Unit = n |> assert n\n")).toEqual([]);
+    expect(repairs("let c(n: Bool): Bool = n and assert\n")).toEqual([]);
+    expect(messages("let c(n: Bool): Bool = n and assert\n")).toContain(NO_CONDITION);
+  });
+
+  test("a multi-line pipe's fixit message is one line", () => {
+    const source = "let isSorted(xs: Vector(Int)): Bool = True\nlet c(xs: Vector(Int)): Unit = xs\n    |> isSorted |> assert\n";
+    expect(repairs(source).map(([message]) => message)).toEqual(["write `assert` before the pipe: `assert xs |> isSorted`"]);
+  });
+
+  test("one body form may stand as another's body", () => {
+    expect(messages("let d(n: Int): Unit = assume assert n > 0\n")).toEqual([
+      "nothing here may fail, so there is nothing to assume",
+    ]);
+  });
+
   test("a condition that is not `Bool` is the conditional's mismatch, never a conversion", () => {
     const conditional = messages("let c(n: Int): Unit = if n then () else ()\n");
     expect(messages("let c(n: Int): Unit = assert n\n")).toEqual(conditional);
@@ -258,6 +314,21 @@ describe("Exceptions §9: the reports", () => {
     expect(messages("let d(n: Int): Unit = assert (n > 0, n < 9, 1)\n")).toEqual([
       "`assert` takes a condition and no message; a failure shows the condition's text and place",
     ]);
+  });
+
+  test("a tuple in more parentheses, or alone in a block, is the same refusal", () => {
+    const refusal = "`assert` takes a condition and no message; a failure shows the condition's text and place";
+    expect(messages("let c(n: Int): Unit = assert ((n > 0, \"m\"))\n")).toEqual([refusal]);
+    expect(repairs("let c(n: Int): Unit = assert ((n > 0, \"m\"))\n"))
+      .toEqual([["keep the condition: `assert n > 0`", "let c(n: Int): Unit = assert n > 0\n"]]);
+    expect(messages("let d(n: Int): Unit =\n    assert\n        (n > 0, \"m\")\n")).toEqual([refusal]);
+    expect(repairs("let e(n: Int): Unit = assert (n > 0, \"m\")\n"))
+      .toEqual([["keep the condition: `assert n > 0`", "let e(n: Int): Unit = assert n > 0\n"]]);
+  });
+
+  test("the names in a refused tuple are still read", () => {
+    expect(messages("let c(n: Int): Unit = assert(nope > 0, alsoNope)\n").filter((message) => message.includes("nope") || message.includes("Nope")))
+      .toHaveLength(2);
   });
 
   test("a value the form's `Unit` does not fit is reported at the form", () => {
@@ -318,6 +389,14 @@ describe("Canonical Layout §5.3: Format document leaves an assertion's meaning 
     expect(formatDocument(text("export let c(n: Int): Unit = assert n>0\n"))).toMatchObject({
       kind: "Formatted",
       text: text("export let c(n: Int): Unit = assert n > 0\n"),
+    });
+    expect(formatDocument(text("export let c(n: Int): Unit = assert(n>0)\n"))).toMatchObject({
+      kind: "Formatted",
+      text: text("export let c(n: Int): Unit = assert (n > 0)\n"),
+    });
+    expect(formatDocument(text("export let c(n: Int): Unit = assert\n    n > 0\n"))).toMatchObject({
+      kind: "Formatted",
+      text: text("export let c(n: Int): Unit = assert\n    n > 0\n"),
     });
     const block = text("export let c(n: Int): Unit =\n    assert\n        let m = n+1\n        m > 0\n");
     expect(formatDocument(block)).toMatchObject({
