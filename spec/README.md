@@ -60,7 +60,7 @@ Every normative owner appears exactly once. The explicitly marked router and gui
 | Collections | `collections-part4-map-set.md` | persistent `Map`/`Set`, brackets/`KeyFault`, JS-boundary semantics |
 | Collections | `collections-part5-iterable.md` | user `Iterable`, instance table, `String` iteration, `Seq` seats (an iterable adapts where a sequence is expected), closeout |
 | Collections | `collection-combinators.md` | the combinator families over `Vector`/`Set`/`Map` (`map`, `filter`, `fold`, `find`, `any`, `all`, and `Vector`'s positional names), `Map.map`'s entries in, entries out and `DuplicateKeyFault`, and no combinators on the foreign collections |
-| Tooling | `source-maps.md` | the source map every build writes: its format and how it names its sources, the stops it maps, the one line it adds to a module, a function's editions, stepping over library code |
+| Tooling | `source-maps.md` | the source map every build writes: its format and how it names its sources, the stops it maps, the one line it adds to a module, a function's editions, stepping over the standard library |
 | Closure docs | `decisions-batch-2026-07.md` | six cross-spec decisions (incl. SameValueZero `Eq<Float>`) until hosted |
 | Closure docs | `decisions-sol-review-2026-07.md` | seven review resolutions (incl. Rewrite Rule §E) until hosted |
 | Closure docs | `decisions-ml-dialect-bool-2026-07.md` | the ML-dialect doctrine pivot and the `Bool`-as-prelude-union ruling (#147) until hosted |

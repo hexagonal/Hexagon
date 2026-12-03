@@ -479,9 +479,10 @@ export let heaviest<a: Weighty>(xs: Vector(a)): Option(a) = ...
 -- changes nothing foreign.
 
 -- (j) Attribution and measurement (harness obligations, not goldens)
--- Source maps + generated docs map each specialization to its originating
--- declaration and type tuple (§8.1.7). The build reports per-module JS and
--- .d.ts bytes attributable to specializations and §8.3's copies (§10).
+-- A specialization's source map maps it to its originating declaration, and
+-- its generated docs name that declaration and its type tuple (§8.1.7). The
+-- build reports per-module JS and .d.ts bytes attributable to specializations
+-- and §8.3's copies (§10).
 
 -- (k) Trigger completeness: one uncallable variable blocks the edition (§17.1)
 export constraint Weighty<a> = weight(x: a) -> Float -- no fundamental instances

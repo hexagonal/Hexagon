@@ -8,6 +8,9 @@ approved. Engineering choices are recorded separately from user approvals;
 this document grants no publication authorization. The discovery-error
 distinction in section 13.2 is also approved. Sections 13–16 record the source
 audit, engineering recommendations and root-selection implementation design.
+Amended 2026-12-03 (#1671): every build writes a source map for each module
+(`source-maps.md`), so §4's output row includes them and its deferred list no
+longer names them.
 
 ## 1. Goal
 
