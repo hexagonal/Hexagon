@@ -72,6 +72,7 @@ describe("CLI project integration", () => {
     const canonicalRoot = normalizePath(await realpath(root));
     // What a host that runs the program (the editor's debug command) is told.
     expect(built).toEqual({
+      projectDirectory: canonicalRoot,
       outputDirectory: join(canonicalRoot, "dist"),
       entries: [join(canonicalRoot, "dist/Main.js")],
     });
@@ -117,7 +118,15 @@ describe("CLI project integration", () => {
     });
     let request: Parameters<typeof writeOutput>[0] | undefined;
     const io = capture(root, async (given) => { request = given; });
-    expect(await runCommand(["build", "src/Main.hex", "--out-dir", "build/js"], io.context), io.stderr()).toBe(0);
+    let built: BuiltOutput | undefined;
+    expect(await runCommand(["build", "src/Main.hex", "--out-dir", "build/js"], {
+      ...io.context,
+      built: (output) => { built = output; },
+    }), io.stderr()).toBe(0);
+    // And a host that runs the program is told the spelling Node will report.
+    const canonicalRoot = await realpath(root);
+    expect(built?.outputDirectory).toBe(join(canonicalRoot, "build/js"));
+    expect(built?.entries).toEqual([join(canonicalRoot, "build/js/Main.js")]);
     expect(JSON.parse(request!.artifacts.get("Main.js.map")!).sources).toEqual(["../../src/Main.hex"]);
   });
 

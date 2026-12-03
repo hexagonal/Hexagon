@@ -77,8 +77,11 @@ export async function deactivate(): Promise<void> {
 }
 
 let buildOutput: vscode.OutputChannel | undefined;
+/** Whether a debug command is building now: a second waits for none and starts nothing. */
+let building = false;
 
 type Builder = typeof import("../../../cli/src/command.js");
+type Built = import("../../../cli/src/command.js").BuiltOutput;
 
 /**
  * Build the program whose root is `file` as `hexc build` does, then run the
@@ -87,47 +90,71 @@ type Builder = typeof import("../../../cli/src/command.js");
  */
 async function debugProgram(context: vscode.ExtensionContext, file: vscode.Uri | undefined): Promise<void> {
   if (file === undefined || file.scheme !== "file" || !file.fsPath.endsWith(".hex")) {
-    void vscode.window.showErrorMessage("Open a Hexagon file to debug the program it is the root of.");
+    void vscode.window.showErrorMessage("Open a saved Hexagon file to debug the program it is the root of.");
     return;
   }
-  // A build reads files from disk, so what the editor holds is saved first.
-  for (const document of vscode.workspace.textDocuments) {
-    if (document.languageId === LANGUAGE_ID && document.isDirty) await document.save();
+  if (building) {
+    void vscode.window.showInformationMessage("A Hexagon program is already being built for debugging.");
+    return;
   }
-  buildOutput ??= vscode.window.createOutputChannel("Hexagon Build");
-  buildOutput.clear();
-  const report = (text: string): void => buildOutput?.append(text);
-  // The CLI's own build, bundled beside the server and loaded only when a
-  // program is debugged.
+  building = true;
+  try {
+    // A build reads files from disk, so what the editor holds is saved first;
+    // an untitled file is no part of a project, and is left alone.
+    for (const document of vscode.workspace.textDocuments) {
+      if (document.languageId !== LANGUAGE_ID || !document.isDirty || document.isUntitled) continue;
+      if (!await document.save()) {
+        void vscode.window.showErrorMessage(`${document.fileName} could not be saved, so the program was not built.`);
+        return;
+      }
+    }
+    buildOutput ??= vscode.window.createOutputChannel("Hexagon Build");
+    buildOutput.clear();
+    const built = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "Building the Hexagon program…" },
+      () => build(context, file, (text) => buildOutput?.append(text)),
+    );
+    if (built === undefined) {
+      buildOutput.show(true);
+      void vscode.window.showErrorMessage("The build failed. Its report is in the Hexagon Build output.");
+      return;
+    }
+    if (built.entries.length === 0) {
+      void vscode.window.showErrorMessage("The build emitted no module to run.");
+      return;
+    }
+    const entry = built.entries.length === 1
+      ? built.entries[0]
+      : await vscode.window.showQuickPick([...built.entries], { placeHolder: "This file emits several modules: run which?" });
+    if (entry === undefined) return;
+    await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(file), launchConfiguration({
+      entry,
+      outputDirectory: built.outputDirectory,
+      cwd: built.projectDirectory,
+      stepIntoLibraryCode: vscode.workspace.getConfiguration(CONFIGURATION_SECTION)
+        .get<boolean>("debug.stepIntoLibraryCode") === true,
+    }));
+  } finally {
+    building = false;
+  }
+}
+
+/** The CLI's own build of `file`'s program, or `undefined` where it fails. */
+async function build(
+  context: vscode.ExtensionContext,
+  file: vscode.Uri,
+  report: (text: string) => void,
+): Promise<Built | undefined> {
+  // Bundled beside the server, and loaded only when a program is debugged.
   const { runCommand } = require(join(context.extensionPath, "dist", "builder.cjs")) as Builder;
-  let built: { readonly outputDirectory: string; readonly entries: readonly string[] } | undefined;
+  let built: Built | undefined;
   const status = await runCommand(["build", file.fsPath], {
     cwd: dirname(file.fsPath),
     stdout: report,
     stderr: report,
     built: (output) => { built = output; },
   });
-  if (status !== 0 || built === undefined) {
-    buildOutput.show(true);
-    void vscode.window.showErrorMessage("The build failed. Its report is in the Hexagon Build output.");
-    return;
-  }
-  if (built.entries.length === 0) {
-    void vscode.window.showErrorMessage("The build emitted no module to run.");
-    return;
-  }
-  const entry = built.entries.length === 1
-    ? built.entries[0]
-    : await vscode.window.showQuickPick([...built.entries], { placeHolder: "This file emits several modules: run which?" });
-  if (entry === undefined) return;
-  const folder = vscode.workspace.getWorkspaceFolder(file);
-  await vscode.debug.startDebugging(folder, launchConfiguration({
-    entry,
-    outputDirectory: built.outputDirectory,
-    cwd: folder?.uri.fsPath ?? dirname(file.fsPath),
-    stepIntoLibraryCode: vscode.workspace.getConfiguration(CONFIGURATION_SECTION)
-      .get<boolean>("debug.stepIntoLibraryCode") === true,
-  }));
+  return status === 0 ? built : undefined;
 }
 
 async function startClient(context: vscode.ExtensionContext): Promise<void> {
