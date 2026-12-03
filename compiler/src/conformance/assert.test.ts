@@ -326,6 +326,19 @@ describe("Exceptions §9: the reports", () => {
       .toEqual([["keep the condition: `assert n > 0`", "let e(n: Int): Unit = assert n > 0\n"]]);
   });
 
+  test("the refusal sees through any depth of parentheses, and only a block that holds the tuple alone", () => {
+    const refusal = "`assert` takes a condition and no message; a failure shows the condition's text and place";
+    expect(messages("let c(n: Int): Unit = assert (((n > 0, \"m\", 3)))\n")).toEqual([refusal]);
+    expect(messages("let d(n: Int): Unit =\n    assert\n        ((n > 0, \"m\"))\n")).toEqual([refusal]);
+    expect(messages("let e(n: Int): Unit =\n    assert\n        let m = n\n        (m > 0, \"m\")\n"))
+      .toEqual(["type mismatch: expected (Bool, String), found Bool"]);
+    expect(messages("let f(n: Int): Unit =\n    assert\n        (n > 0, \"m\")\n        n > 1\n")).not.toContain(refusal);
+  });
+
+  test("a condition in parentheses that is no tuple is reported where it is written", () => {
+    expect(reports("let c(n: Int): Unit = assert ((n))\n")).toEqual([["((n))", "type mismatch: expected Int, found Bool"]]);
+  });
+
   test("the names in a refused tuple are still read", () => {
     expect(messages("let c(n: Int): Unit = assert(nope > 0, alsoNope)\n").filter((message) => message.includes("nope") || message.includes("Nope")))
       .toHaveLength(2);
