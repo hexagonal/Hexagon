@@ -498,6 +498,19 @@ describe("the map (§1)", () => {
     expect(map.sourcesContent).toEqual(["module Main\n\nDebug.log(\"hi\")\n"]);
   });
 
+  test("a map on another Windows drive than the project names its files as a host's, with their text", () => {
+    const project = compileFiles([
+      ["C:/work/app/main.hex", "module Main\n\nDebug.log(\"hi\")\n"],
+    ], { directory: "C:/work/app", outputDirectory: "D:/out" });
+    const map = JSON.parse(moduleNamed(project, "Main").sourceMap.text) as SourceMap;
+    expect(map.sources).toEqual(["hex:///main.hex"]);
+    expect(map.sourcesContent).toEqual(["module Main\n\nDebug.log(\"hi\")\n"]);
+    const same = compileFiles([
+      ["C:/work/app/main.hex", "module Main\n\nDebug.log(\"hi\")\n"],
+    ], { directory: "C:/work/app", outputDirectory: "C:/work/app/dist" });
+    expect(JSON.parse(moduleNamed(same, "Main").sourceMap.text).sources).toEqual(["../main.hex"]);
+  });
+
   test("the standard library's sources are named under `Hex/` with their text, and no map holds an absolute path", () => {
     const project = compile("module Main\n\nDebug.log(\"${[1, 2].map((n) => n + 1)}\")\n", {
       directory: "/work/app",

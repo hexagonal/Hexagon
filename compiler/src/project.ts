@@ -2284,12 +2284,14 @@ function compileProjectWith(
     const place = placeOf(unit);
     const projects = unit.injected === undefined && unit.packageName === options.packageName;
     const within = options.directory === undefined ? undefined : joinPath(options.directory, "");
-    // A project file outside the project's directory has no path a map may
-    // name, and is named as a file a host supplies.
-    if (projects && within !== undefined && options.outputDirectory !== undefined &&
-      unit.source.path.startsWith(within)) {
-      return { name: pathUrl(relativePath(mapDirectory, unit.source.path)) };
-    }
+    // A project file outside the project's directory, or on another root
+    // than the map, has no path a map may name, and is named as a file a host
+    // supplies.
+    const route = projects && within !== undefined && options.outputDirectory !== undefined &&
+        unit.source.path.startsWith(within)
+      ? relativePath(mapDirectory, unit.source.path)
+      : undefined;
+    if (route !== undefined) return { name: pathUrl(route) };
     return { name: `hex:///${pathUrl(place)}`, content: unit.source.text };
   };
   const modules = recognitionOrdered.flatMap((path): CompiledModule[] => {
