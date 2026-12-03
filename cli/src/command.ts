@@ -23,6 +23,18 @@ interface CommandContext {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly write?: typeof writeOutput;
+  /** Told where a successful build wrote, and its emitted roots: for a host that runs them. */
+  readonly built?: (output: BuiltOutput) => void;
+}
+
+/**
+ * Where a build wrote its output, and the emitted root modules' paths in it,
+ * spelled through symbolic links; and the directory of the project it built.
+ */
+export interface BuiltOutput {
+  readonly projectDirectory: string;
+  readonly outputDirectory: string;
+  readonly entries: readonly string[];
 }
 
 class ProjectError extends Error {
@@ -83,14 +95,15 @@ export async function runCommand(
       : invocation.outputDirectory === undefined
       ? resolve(program.directory, "dist")
       : resolve(context.cwd, invocation.outputDirectory);
+    // The output directory through its symbolic links, as discovery spells the
+    // sources and as Node names a module it runs.
+    const canonicalOutput = outputDirectory === undefined ? undefined : await mapDirectoryOf(outputDirectory);
     const compiled = compileProject(loaded.files, {
       ...optionsOf(program, loaded.packages),
       roots: loaded.rootIds,
       // A source map names a project file by its path from the map's own
       // directory (Source Maps §1), counted in the spelling the sources have.
-      ...(outputDirectory === undefined
-        ? {}
-        : { outputDirectory: normalizePath(await mapDirectoryOf(outputDirectory)) }),
+      ...(canonicalOutput === undefined ? {} : { outputDirectory: normalizePath(canonicalOutput) }),
     });
     for (const diagnostic of compiled.diagnostics) {
       context.stderr(`${renderDiagnostic(diagnostic, loaded.sources)}\n`);
@@ -121,6 +134,11 @@ export async function runCommand(
       dependencyDirectories: program.packages.map(({ directory }) => directory),
     });
     const entries = emittedRootPaths(compiled, outputDirectory);
+    context.built?.({
+      projectDirectory: program.directory,
+      outputDirectory: canonicalOutput ?? outputDirectory,
+      entries: emittedRootPaths(compiled, canonicalOutput ?? outputDirectory),
+    });
     context.stdout(
       entries.length === 0
         ? `Built ${compiled.modules.length} modules in ${outputDirectory}.\n`
