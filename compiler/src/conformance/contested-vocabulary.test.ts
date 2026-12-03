@@ -559,7 +559,8 @@ describe("the negatives — nothing else moves", () => {
         "export const isHexError = (__error) => __error != null" +
         ' && typeof __error.$hex === "string";\n' +
         "export { Error };\n" +
-        "export { Boom };\n",
+        "export { Boom };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 

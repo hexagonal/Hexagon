@@ -356,7 +356,8 @@ describe("§7: emission into both artifacts", () => {
     expect(main.javascript.text).toBe(
       "/** Doubles a number. */\n" +
         "function double(x) {\n  return x * 2;\n}\n" +
-        "export { double };\n",
+        "export { double };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
     expect(main.declarations.text).toBe(
       "/** Doubles a number. */\nexport declare function double(x: number): number;\n",
@@ -457,7 +458,7 @@ describe("§7: emission into both artifacts", () => {
     );
     // A `type` alias emits no JavaScript at all, so there is no seat — but the
     // comment is still preserved as trivia (Comments §6), not deleted.
-    expect(main.javascript.text).toBe("/** A tally. */\n");
+    expect(main.javascript.text).toBe("/** A tally. */\n//# sourceMappingURL=Main.js.map\n");
   });
 
   test("a foreign declaration documents both its import and its `.d.ts` face", () => {
@@ -507,7 +508,8 @@ describe("§7: emission into both artifacts", () => {
     );
 
     expect(main.javascript.text).toBe(
-      "const a = 1;\n\n/** Second. */\nconst b = 2;\nexport { a };\nexport { b };\n",
+      "const a = 1;\n\n/** Second. */\nconst b = 2;\nexport { a };\nexport { b };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 });

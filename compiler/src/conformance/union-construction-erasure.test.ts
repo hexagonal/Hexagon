@@ -384,7 +384,8 @@ describe("the two passes agree", () => {
     const forced = emitJavaScript(module.core, {
       materializedConstructors: everyConstructor(module.core),
     }).text;
-    expect(forced).toBe(onePass);
+    // The project appends the link to the module's map; the emitter writes none.
+    expect(`${forced}//# sourceMappingURL=Main.js.map\n`).toBe(onePass);
     // And the module really does materialise everything, so `forced` is the
     // second pass rather than the first one under another name.
     expect(onePass).toContain('const Circle = radius => ({ tag: "Circle", radius });');

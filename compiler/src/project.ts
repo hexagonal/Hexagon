@@ -3,7 +3,8 @@
 import * as Diagnostics from "./support/diagnostics.js";
 import { INTRINSIC_TYPE_ID_BASE, REPRESENTATION_RECORD_KEYS } from "./intrinsics.js";
 import { ImportRepairs } from "./support/import-placement.js";
-import { relativeSpecifier } from "./support/paths.js";
+import { joinPath, relativePath, relativeSpecifier } from "./support/paths.js";
+import { type MappedSource, pathUrl, sourceMapLink, sourceMapText } from "./emission/source-map.js";
 import * as Source from "./support/source.js";
 import type * as Parsed from "./syntax/parsed/index.js";
 import type * as Resolved from "./syntax/resolved/index.js";
@@ -107,6 +108,12 @@ export interface CompiledModule {
   readonly typed: Typed.Module;
   readonly core: Core.Module;
   readonly javascript: Emitted.JavaScript;
+  /**
+   * The map of `javascript` (`source-maps.md` §1), whose file a host writes as
+   * `Name.js.map` beside `Name.js`. The last line of `javascript.text` links to
+   * it by that name (§3).
+   */
+  readonly sourceMap: Emitted.SourceMap;
   readonly declarations: Emitted.Declarations;
   /**
    * Where this module's emission found each runtime module, so a host that
@@ -160,6 +167,9 @@ export interface CompiledRoot {
   readonly modules: readonly Pick<CompiledModule, "name" | "path">[];
 }
 
+/** A module as emission leaves it, before `compileProject` writes its map. */
+type EmittedModule = Omit<CompiledModule, "sourceMap">;
+
 /**
  * One module through elaboration, before emission — `CompiledModule` minus the
  * two emitted artefacts and the data-only edges and copy demand their emission
@@ -168,7 +178,7 @@ export interface CompiledRoot {
  */
 type CheckedModule = Omit<
   CompiledModule,
-  "javascript" | "declarations" | "dataOnlyHomes" | "copyDemand" | "dictionaryHandles"
+  "javascript" | "sourceMap" | "declarations" | "dataOnlyHomes" | "copyDemand" | "dictionaryHandles"
 >;
 
 /**
@@ -370,6 +380,15 @@ export interface ProjectOptions {
    * then the names the reports give them.
    */
   readonly directory?: string;
+  /**
+   * The directory the host writes the emitted files under, spelled as
+   * `directory` is. A module's source map names a file of the project by its
+   * path from the map's own directory (`source-maps.md` §1), and this is what
+   * that path is counted from. Where either is absent, the map names the
+   * project's files as it names every other source, by `hex:///` and the name
+   * an assertion's report gives them, and carries their text.
+   */
+  readonly outputDirectory?: string;
 }
 
 /**
@@ -710,7 +729,7 @@ function cachedInjectedMember(
  */
 function rememberStandardLibrary(
   injected: readonly Unit[],
-  compiled: ReadonlyMap<string, CompiledModule>,
+  compiled: ReadonlyMap<string, EmittedModule>,
   bases: readonly (InjectedIdBases | undefined)[],
   runtimeBasename: string,
   reused: readonly StandardLibrarySeat[],
@@ -758,7 +777,7 @@ function rememberStandardLibrary(
 /** A compiled injected module read back as the seat the chain keeps of it. */
 function newStandardLibrarySeat(
   unit: Unit,
-  module: CompiledModule,
+  module: EmittedModule,
   bases: InjectedIdBases,
 ): StandardLibrarySeat {
   // The interface is what consumers are actually handed, and the
@@ -1345,7 +1364,7 @@ function compileProjectWith(
   ordered.unshift(...injectedPaths);
   recognitionOrdered.unshift(...injectedPaths);
 
-  const compiled = new Map<string, CompiledModule>();
+  const compiled = new Map<string, EmittedModule>();
   /**
    * Every module through elaboration, before any of them is emitted.
    *
@@ -1959,7 +1978,7 @@ function compileProjectWith(
   // sees the order emission ran in.
   const copyDemand = new Map<string, Map<string, Map<string, readonly FundamentalType[]>>>();
   const emittedPaths = new Set<string>();
-  const emittedModules = new Map<string, CompiledModule>();
+  const emittedModules = new Map<string, EmittedModule>();
   // Each module's emission options, kept for the second emission of a module
   // whose literal patterns were built (`regex.md` §8).
   const emissionOptions = new Map<string, Parameters<typeof emitJavaScript>[1]>();
@@ -2255,10 +2274,34 @@ function compileProjectWith(
     }
   }
 
-  const modules = recognitionOrdered.flatMap((path) => {
+  // Each module's map is written here, at the end, over the text the cache
+  // keeps without it: a map names its sources from where this compile writes
+  // the files, which the next compile that reuses a module may not share.
+  const unitsByFile = new Map(units.map((unit) => [Number(unit.source.id), unit]));
+  const mappedSource = (mapDirectory: string) => (fileId: Source.FileId): MappedSource | undefined => {
+    const unit = unitsByFile.get(Number(fileId));
+    if (unit === undefined) return undefined;
+    const place = placeOf(unit);
+    const projects = unit.injected === undefined && unit.packageName === options.packageName;
+    if (projects && options.directory !== undefined && options.outputDirectory !== undefined) {
+      return { name: pathUrl(relativePath(mapDirectory, joinPath(options.directory, place))) };
+    }
+    return { name: `hex:///${pathUrl(place)}`, content: unit.source.text };
+  };
+  const modules = recognitionOrdered.flatMap((path): CompiledModule[] => {
     if (!emitted.has(path)) return [];
     const module = compiled.get(path);
-    return module === undefined ? [] : [module];
+    if (module === undefined) return [];
+    const file = `${path.slice(path.lastIndexOf("/") + 1, -".hex".length)}.js`;
+    const directory = joinPath(options.outputDirectory ?? "", path.slice(1, path.lastIndexOf("/") + 1));
+    const sourceMap: Emitted.SourceMap = {
+      kind: "SourceMap",
+      text: sourceMapText(file, module.javascript.stops, mappedSource(directory)),
+    };
+    const linked = { ...module.javascript, text: `${module.javascript.text}${sourceMapLink(`${file}.map`)}` };
+    // A module the cache froze stays frozen in the copy that carries the link.
+    const javascript = Object.isFrozen(module.javascript) ? Object.freeze(linked) : linked;
+    return [{ ...module, javascript, sourceMap }];
   });
 
   // The chain this compile leaves behind, before `validatePatternFixes` can
@@ -2337,7 +2380,7 @@ let regexBuilderCache: { readonly key: readonly string[]; readonly builder: Rege
  * Answers the builder it ran them with, or `undefined` for a program with none.
  */
 function buildRegexLiterals(
-  emittedModules: Map<string, CompiledModule>,
+  emittedModules: Map<string, EmittedModule>,
   emissionOptions: ReadonlyMap<string, Parameters<typeof emitJavaScript>[1]>,
   injectedUnits: readonly { readonly source: Source.File }[],
   runtimeBasename: string,

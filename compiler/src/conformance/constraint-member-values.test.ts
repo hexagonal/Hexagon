@@ -375,7 +375,8 @@ describe("#1648 what stays as it was", () => {
     expect(emitted(
       "module Main\nlet double(x: Int) = x * 2\nlet twice = double\nexport let out: Int = twice(3)\n",
     )).toBe(
-      "const double = x => x * 2;\nconst twice = double;\nconst out = twice(3);\nexport { out };\n",
+      "const double = x => x * 2;\nconst twice = double;\nconst out = twice(3);\nexport { out };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 

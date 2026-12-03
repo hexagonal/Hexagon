@@ -206,7 +206,8 @@ describe("class 3 — a bound `undefined`, the silent-wrong-value class", () => 
       "const undefined = 1;\n" +
         "const unit = () => void 0;\n" +
         "export { undefined };\n" +
-        "export { unit };\n",
+        "export { unit };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 
@@ -228,7 +229,8 @@ describe("class 3 — a bound `undefined`, the silent-wrong-value class", () => 
         "  undefined;\n" +
         "  return void 0;\n" +
         "};\n" +
-        "export { unit };\n",
+        "export { unit };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 
@@ -317,7 +319,8 @@ describe("the two `SyntaxError` classes — the module never parsed at all", () 
     // descriptive alias can carry a value's export seat but never a type's.
     expect(javascript([["/main.hex", "module Main\n\n" + "export let eval: Int = 7\n"]])).toBe(
       "const __eval = 7;\n" +
-        "export { __eval as eval };\n",
+        "export { __eval as eval };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
 
     const exports = await runProject([["/main.hex", "module Main\n\n" + "export let eval: Int = 7\n"]]);
@@ -327,7 +330,8 @@ describe("the two `SyntaxError` classes — the module never parsed at all", () 
   test("`arguments` is the same hole and closes with it", async () => {
     expect(javascript([["/main.hex", "module Main\n\n" + "export let arguments: Int = 8\n"]])).toBe(
       "const __arguments = 8;\n" +
-        "export { __arguments as arguments };\n",
+        "export { __arguments as arguments };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
 
     const exports = await runProject([["/main.hex", "module Main\n\n" + "export let arguments: Int = 8\n"]]);
@@ -422,7 +426,8 @@ describe("the minted-local negative — the trigger reads source bindings only",
         "const use = b => Box.undefined(b);\n" +
         "const unit = () => undefined;\n" +
         "export { use };\n" +
-        "export { unit };\n",
+        "export { unit };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
 
     const exports = await runProject(FILES);
@@ -619,7 +624,8 @@ describe("the minted-local negative — the trigger reads source bindings only",
         "const unit = () => undefined;\n" +
         "export { __Boxy_Box };\n" +
         "export { use };\n" +
-        "export { unit };\n",
+        "export { unit };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
 
     // The *declaring* module still contests, and must: Constraints §6.5's
@@ -981,7 +987,8 @@ describe("the negatives — an uncontested module emits the text it always did",
         "\n" +
         'const Boom = value => __exception("Boom", "", { value });\n' +
         "const raise = () => (() => { throw Boom(3); })();\n" +
-        "export { raise };\n",
+        "export { raise };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 });
@@ -1025,7 +1032,8 @@ describe("what joining the vocabulary costs a module that merely binds the word"
         "const Set = __record => __record;\n" +
         "const n = s => length(s.items);\n" +
         "export { Set };\n" +
-        "export { n };\n",
+        "export { n };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
     // The capture is the manifest and nothing else here: `__global_Set` is
     // referenced by no other line of this module. Part 1 §10 stands at both

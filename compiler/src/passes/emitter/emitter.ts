@@ -4437,8 +4437,16 @@ class JavaScriptEmitter {
       ...(hoisted.length === 0 ? body : [...hoisted, "", ...body]),
     ];
 
-    const text = lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+    const { text, stops } = resolveStops(
+      lines.length === 0 ? "" : `${lines.join("\n")}\n`,
+      this.#stopNonce,
+      this.#stops,
+    );
+    for (const body of this.#generatedBodies) {
+      (body as { text: string }).text = resolveStops(body.text, this.#stopNonce, this.#stops).text;
+    }
     return {
+      stops,
       kind: "JavaScript",
       fileId: this.#module.fileId,
       text,
@@ -4471,7 +4479,82 @@ class JavaScriptEmitter {
     };
   }
 
+  /**
+   * The places of the stops this emission has written a marker for, by the
+   * marker's number (`source-maps.md` §2). A marker is text the emitter writes
+   * where a stop's code begins — `\uE000`, this emitter's nonce, `.`, the
+   * number, `\uE001` — and `emit` takes every marker out of the finished text,
+   * recording where each stood (`resolveStops`). Text that reads emitted lines
+   * looks past a leading one (`withoutLeadingStop`).
+   */
+  readonly #stops: Source.Span[] = [];
+  /**
+   * What makes this emission's markers its own: a program's text may hold
+   * `\uE000` in a string, a pattern or a comment, and a marker is taken out
+   * only where the nonce follows it. Random, since nothing of it reaches the
+   * output.
+   */
+  readonly #stopNonce = Math.floor(Math.random() * 2 ** 48).toString(36);
+
+  /** A marker for a stop at `span`'s start. */
+  #stop(span: Source.Span): string {
+    this.#stops.push(span);
+    return `${STOP_OPEN}${this.#stopNonce}.${this.#stops.length - 1}${STOP_CLOSE}`;
+  }
+
+  /**
+   * `lines` with a stop at `span` where their code begins: after the
+   * indentation of their first line that is not blank. A stop's code is the
+   * statement the lines open, and a debugger pauses at a statement's start.
+   */
+  #stopAt(lines: string[], span: Source.Span | undefined): string[] {
+    if (span === undefined) return lines;
+    const index = lines.findIndex((line) => line.trim() !== "");
+    if (index < 0) return lines;
+    const line = lines[index]!;
+    const lead = line.length - line.trimStart().length;
+    const marked = [...lines];
+    marked[index] = `${line.slice(0, lead)}${this.#stop(span)}${line.slice(lead)}`;
+    return marked;
+  }
+
+  /**
+   * Where a body entered apart from its item stops (`source-maps.md` §2): a
+   * function's, an arm's, a branch's. A body written as one expression is one
+   * stop, at the expression; so is a block of one expression, which emits as
+   * that expression. A block of more than that is entered at its first item's
+   * stop, which `#emitItem` writes, so it needs none here. An `else` the
+   * parser inserted (`IfExpr.elseless`) is no body, and its caller asks
+   * nothing.
+   */
+  #bodyStop(body: Core.Expr): Source.Span | undefined {
+    if (body.kind !== "Block") return body.span;
+    const [only, ...rest] = body.items;
+    return only?.kind === "ExprItem" && rest.length === 0 ? only.span : undefined;
+  }
+
+  /** `#bodyStop`'s marker, written before an expression's text. */
+  #bodyMarker(body: Core.Expr): string {
+    const span = this.#bodyStop(body);
+    return span === undefined ? "" : this.#stop(span);
+  }
+
+  /**
+   * An item, with its stop (`source-maps.md` §2): every item a block runs has
+   * one, and an item that runs nothing — a binding that defines a function, a
+   * declaration — has none.
+   */
   #emitItem(
+    item: Core.Item,
+    depth: number,
+    evidenceNames: EvidenceNames,
+    returnFinal: boolean,
+  ): string[] {
+    const lines = this.#emitItemCode(item, depth, evidenceNames, returnFinal);
+    return runsCode(item) ? this.#stopAt(lines, item.span) : lines;
+  }
+
+  #emitItemCode(
     item: Core.Item,
     depth: number,
     evidenceNames: EvidenceNames,
@@ -5569,8 +5652,8 @@ class JavaScriptEmitter {
     this.#exports.push(`export { ${name} };`);
     return [
       `${indent(depth)}const ${name} = ${arrowParameters(parameters)} => ${
-        this.#emitExpr(member.defaultValue.body, depth, localEvidence)
-      };`,
+        this.#bodyMarker(member.defaultValue.body)
+      }${this.#emitExpr(member.defaultValue.body, depth, localEvidence)};`,
     ];
   }
 
@@ -5810,7 +5893,7 @@ class JavaScriptEmitter {
     const body = this.#generatedNames.within(() =>
       lambda.body.kind === "Block"
         ? this.#emitBlockItems(lambda.body.items, depth + 1, localEvidence)
-        : this.#emitReturn(lambda.body, depth + 1, localEvidence)
+        : this.#stopAt(this.#emitReturn(lambda.body, depth + 1, localEvidence), lambda.body.span)
     );
     return [head, ...body, `${prefix}}`];
   }
@@ -6275,7 +6358,11 @@ class JavaScriptEmitter {
           depth,
           evidenceNames,
         );
-        return `${condition} ? ${consequence} : ${alternative}`;
+        const branchStop = (branch: Core.Expr): string =>
+          writtenBranch(branch, expression.span) ? this.#bodyMarker(branch) : "";
+        const consequenceStop = branchStop(expression.consequence);
+        const alternativeStop = expression.elseless === true ? "" : branchStop(expression.alternative);
+        return `${condition} ? ${consequenceStop}${consequence} : ${alternativeStop}${alternative}`;
       }
       case "While": {
         const lines = this.#generatedNames.within(() =>
@@ -6494,22 +6581,22 @@ class JavaScriptEmitter {
         expression.body.kind === "Match" ||
         (expression.body.kind === "If" && isUnit(expression.body.type))
       ) {
-        const lines = this.#emitReturn(
-          expression.body,
-          depth + 1,
-          evidenceNames,
+        const lines = this.#stopAt(
+          this.#emitReturn(expression.body, depth + 1, evidenceNames),
+          expression.body.span,
         );
         return `${head} {\n${lines.join("\n")}\n${indent(depth)}}`;
       }
       // A `Unit` call whose result is discarded (FFI Part 6 §3.2, #988) is the
       // arrow's one statement, as the extern wrapper writes it: `cb => { cb(1); }`;
       // so is a `Unit` read, and a `Unit` name answers `Unit` itself.
-      if (this.#unitRead(expression.body) === "unit") return `${head} ${this.#unit}`;
+      const stop = this.#stop(expression.body.span);
+      if (this.#unitRead(expression.body) === "unit") return `${head} ${stop}${this.#unit}`;
       if (this.#discardsUnit(expression.body) || this.#unitRead(expression.body) === "statement") {
         const [statement = ""] = this.#emitStatement(expression.body, depth, evidenceNames);
-        return `${head} { ${statement.trimStart()} }`;
+        return `${head} { ${stop}${statement.trimStart()} }`;
       }
-      return `${head} ${arrowBody(this.#emitExpr(expression.body, depth, evidenceNames))}`;
+      return `${head} ${stop}${arrowBody(this.#emitExpr(expression.body, depth, evidenceNames))}`;
     }
 
     const lines = this.#emitBlockItems(
@@ -6784,7 +6871,7 @@ class JavaScriptEmitter {
     const condition = this.#emitExpr(expression.condition, depth, evidenceNames);
     const lines = [
       `${prefix}if (${condition}) {`,
-      ...this.#emitBranch(expression.consequence, depth + 1, evidenceNames),
+      ...this.#emitBranch(expression.consequence, depth + 1, evidenceNames, expression.span),
     ];
 
     // `else if` is `else` whose expression is another conditional (§11.3), so
@@ -6795,12 +6882,16 @@ class JavaScriptEmitter {
         depth,
         evidenceNames,
       );
-      return [...lines, `${prefix}} else ${head.trimStart()}`, ...rest];
+      // The conditional written after `else` is that branch's body, and its stop.
+      const stop = writtenBranch(expression.alternative, expression.span)
+        ? this.#stop(expression.alternative.span)
+        : "";
+      return [...lines, `${prefix}} else ${stop}${head.trimStart()}`, ...rest];
     }
 
     const alternative = expression.elseless
       ? []
-      : this.#emitBranch(expression.alternative, depth + 1, evidenceNames);
+      : this.#emitBranch(expression.alternative, depth + 1, evidenceNames, expression.span);
     return alternative.length === 0
       ? [...lines, `${prefix}}`]
       : [...lines, `${prefix}} else {`, ...alternative, `${prefix}}`];
@@ -6816,13 +6907,17 @@ class JavaScriptEmitter {
     expression: Core.Expr,
     depth: number,
     evidenceNames: EvidenceNames,
+    conditional: Source.Span,
   ): string[] {
     if (expression.kind === "Unit") return [];
     return expression.kind === "Block"
       ? expression.items.flatMap((item) =>
         this.#emitItem(item, depth, evidenceNames, false)
       )
-      : this.#emitStatement(expression, depth, evidenceNames);
+      : this.#stopAt(
+        this.#emitStatement(expression, depth, evidenceNames),
+        writtenBranch(expression, conditional) ? expression.span : undefined,
+      );
   }
 
   #emitWhile(
@@ -8212,7 +8307,7 @@ class JavaScriptEmitter {
         ? this.#emitReturn(expression.body, depth + 2, evidenceNames)
         : [`${armIndent}return ${this.#emitExpr(expression.body, depth + 2, evidenceNames)};`]),
       `${inner}} catch (${error}) {`,
-      ...this.#emitCatchArms(expression.arms, error, depth + 2, evidenceNames),
+      ...this.#emitCatchArms(expression.arms, error, depth + 2, evidenceNames, expression.span),
       `${armIndent}throw ${error};`,
       `${inner}}`,
       `${prefix}})()`,
@@ -8244,6 +8339,8 @@ class JavaScriptEmitter {
     error: string,
     depth: number,
     evidenceNames: EvidenceNames,
+    /** The `try` or `match` the arms catch for, which an arm a form added begins at (`writtenBranch`). */
+    owner: Source.Span,
   ): string[] {
     const armIndent = indent(depth);
     const lines: string[] = [];
@@ -8310,8 +8407,11 @@ class JavaScriptEmitter {
         // so it never falls through to the rethrow.
         const armBody = (at: number): string[] =>
           isUnit(arm.body.type)
-            ? this.#emitChainArmBody(arm.body, at, indent(at), evidenceNames)
-            : [`${indent(at)}return ${this.#emitExpr(arm.body, at, evidenceNames)};`];
+            ? this.#emitChainArmBody(arm.body, at, indent(at), evidenceNames, writtenBranch(arm.body, owner))
+            : this.#stopAt(
+              [`${indent(at)}return ${this.#emitExpr(arm.body, at, evidenceNames)};`],
+              writtenBranch(arm.body, owner) ? this.#bodyStop(arm.body) : undefined,
+            );
         if (arm.guard === undefined) {
           armLines.push(...armBody(bodyDepth));
         } else {
@@ -8356,7 +8456,7 @@ class JavaScriptEmitter {
         this.#emitExpr(expression.scrutinee, depth + 1, evidenceNames)
       };`,
       `${prefix}} catch (${error}) {`,
-      ...this.#emitCatchArms(expression.catchArms, error, depth + 1, evidenceNames),
+      ...this.#emitCatchArms(expression.catchArms, error, depth + 1, evidenceNames, expression.span),
       `${inner}throw ${error};`,
       `${prefix}}`,
       ...this.#emitMatchArms(expression, depth, evidenceNames, scrutinee),
@@ -8503,7 +8603,7 @@ class JavaScriptEmitter {
     bodyIndent: string,
     evidenceNames: EvidenceNames,
   ): string[] {
-    const lines = this.#emitReturn(body, depth, evidenceNames);
+    const lines = this.#stopAt(this.#emitReturn(body, depth, evidenceNames), this.#bodyStop(body));
     return exits(lines) ? lines : [...lines, `${bodyIndent}break;`];
   }
 
@@ -8577,8 +8677,13 @@ class JavaScriptEmitter {
     depth: number,
     bodyIndent: string,
     evidenceNames: EvidenceNames,
+    /** Whether the arm was written, rather than added by a form (`writtenBranch`). */
+    written = true,
   ): string[] {
-    const lines = this.#emitReturn(body, depth, evidenceNames);
+    const lines = this.#stopAt(
+      this.#emitReturn(body, depth, evidenceNames),
+      written ? this.#bodyStop(body) : undefined,
+    );
     return exits(lines) ? lines : [...lines, `${bodyIndent}return;`];
   }
 
@@ -15423,9 +15528,98 @@ function isUnit(type: Typed.Type): boolean {
  * indent, and it declares with `const` and `let` alone.
  */
 function declaresAt(lines: readonly string[], indent: string): boolean {
-  return lines.some((line) =>
+  return lines.map(withoutLeadingStop).some((line) =>
     line.startsWith(`${indent}const `) || line.startsWith(`${indent}let `)
   );
+}
+
+/** What opens and closes a stop's marker (`JavaScriptEmitter.#stops`). */
+const STOP_OPEN = "\uE000";
+const STOP_CLOSE = "\uE001";
+
+/**
+ * Whether an item runs code, and so has a stop (`source-maps.md` §2). A
+ * binding whose value is a function evaluates nothing: the stops that run are
+ * its body's. A declaration — of a type, a constraint, an instance, a pattern,
+ * an exception, a foreign binding or an import — runs nothing either.
+ */
+function runsCode(item: Core.Item): boolean {
+  switch (item.kind) {
+    case "Let":
+      return item.value.kind !== "Lambda";
+    case "Var":
+    case "LetPattern":
+    case "ExprItem":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether a conditional's branch, or a catch arm's body, was written as one.
+ * The forms read as a conditional or a `try`, `assert`, `attempt` and
+ * `assume`, add branches and arms that stand for the whole form, and they
+ * begin where the form does: no written one can, since the form's keyword
+ * comes first. Such a body is the form's, with no stop of its own
+ * (`source-maps.md` §2).
+ */
+function writtenBranch(branch: Core.Expr, conditional: Source.Span): boolean {
+  return branch.span.start.offset !== conditional.start.offset;
+}
+
+/**
+ * An emitted line without the stop's marker its code may begin with, for the
+ * helpers that read what a line says. A marker stands only after a line's
+ * indentation (`#stopAt`), and the nonce is no business of a reader that
+ * removes it from there.
+ */
+function withoutLeadingStop(line: string): string {
+  const code = line.trimStart();
+  if (!code.startsWith(STOP_OPEN)) return line;
+  const close = code.indexOf(STOP_CLOSE);
+  return withoutLeadingStop(`${line.slice(0, line.length - code.length)}${code.slice(close + 1)}`);
+}
+
+/**
+ * `text` with this emission's stop markers taken out, and where each stood: its
+ * line and its column in the text that is left, zero-based and counted in
+ * UTF-16 code units, beside the place in the source it maps to.
+ */
+function resolveStops(
+  text: string,
+  nonce: string,
+  spans: readonly Source.Span[],
+): { readonly text: string; readonly stops: readonly Emitted.Stop[] } {
+  const opener = `${STOP_OPEN}${nonce}.`;
+  const stops: Emitted.Stop[] = [];
+  let resolved = "";
+  let line = 0;
+  let lineStart = 0;
+  let from = 0;
+  for (let at = text.indexOf(opener); at >= 0; at = text.indexOf(opener, from)) {
+    const close = text.indexOf(STOP_CLOSE, at);
+    const span = spans[Number(text.slice(at + opener.length, close))];
+    if (close < 0 || span === undefined) {
+      throw new Error("compiler defect: a stop's marker names no stop");
+    }
+    const before = text.slice(from, at);
+    for (let newline = before.indexOf("\n"); newline >= 0; newline = before.indexOf("\n", newline + 1)) {
+      line += 1;
+      lineStart = resolved.length + newline + 1;
+    }
+    resolved += before;
+    from = close + 1;
+    const column = resolved.length - lineStart;
+    stops.push({
+      generatedLine: line,
+      generatedColumn: column,
+      fileId: span.fileId,
+      sourceLine: span.start.line,
+      sourceColumn: span.start.column,
+    });
+  }
+  return { text: resolved + text.slice(from), stops };
 }
 
 /**
@@ -15434,7 +15628,7 @@ function declaresAt(lines: readonly string[], indent: string): boolean {
  * falling through.
  */
 function exits(lines: readonly string[]): boolean {
-  const last = lines.at(-1)?.trim() ?? "";
+  const last = withoutLeadingStop(lines.at(-1) ?? "").trim();
   return last.startsWith("return ") || last.startsWith("return;") ||
     last.startsWith("throw ") || last.startsWith("break;") ||
     last.startsWith("continue;");

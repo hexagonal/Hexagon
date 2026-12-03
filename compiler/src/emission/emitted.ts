@@ -135,6 +135,35 @@ export interface JavaScript extends Output {
    * throws, and otherwise emits the file again with the `Regex` built.
    */
   readonly regexLiterals: readonly RegexLiteralSite[];
+  /**
+   * The file's stops (`source-maps.md` §2), in the order their code stands in
+   * `text`: where each stop's code begins, and where its text begins in the
+   * source. `compileProject` writes them into the module's source map.
+   */
+  readonly stops: readonly Stop[];
+}
+
+/**
+ * One stop of `JavaScript.stops`. Lines and columns are zero-based, and columns
+ * count UTF-16 code units, in the emitted text and in the source alike — the
+ * counting a source map's format and Lexer §2.1 share.
+ */
+export interface Stop {
+  readonly generatedLine: number;
+  readonly generatedColumn: number;
+  /** The source file the stop's text is in: not always the module's own, since a copy's code is its declaration's. */
+  readonly fileId: Source.FileId;
+  readonly sourceLine: number;
+  readonly sourceColumn: number;
+}
+
+/**
+ * A module's source map (`source-maps.md` §1): the text of the file
+ * `Name.js.map` beside `Name.js`, in the format ECMA-426 defines.
+ */
+export interface SourceMap {
+  readonly kind: "SourceMap";
+  readonly text: string;
 }
 
 /** One literal handed to `compile` (`JavaScript.regexLiterals`). */
