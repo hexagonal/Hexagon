@@ -54,3 +54,32 @@ export function relativeSpecifier(from: string, to: string): string {
 export function relativeFilePath(from: string, to: string): string {
   return relativeRoute(from, to.split("/").filter((part) => part !== ""));
 }
+
+/**
+ * `directory` and `path` joined by one `/`, for host paths that `directory`
+ * spells and `path` continues. An empty `directory` leaves `path` as it is.
+ */
+export function joinPath(directory: string, path: string): string {
+  if (directory === "") return path;
+  return `${directory.replace(/\/+$/u, "")}/${path.replace(/^\/+/u, "")}`;
+}
+
+/**
+ * The route from the directory `from` to the file `to`, both host paths
+ * counted from one root: `../` for each directory of `from` the two do not
+ * share, then the rest of `to`. Never absolute, since a source map's names are
+ * counted from the map (`source-maps.md` §1).
+ */
+export function relativePath(from: string, to: string): string {
+  const fromParts = from.split("/").filter((part) => part !== "" && part !== ".");
+  const toParts = to.split("/").filter((part) => part !== "" && part !== ".");
+  let index = 0;
+  while (
+    index < fromParts.length &&
+    index < toParts.length - 1 &&
+    fromParts[index] === toParts[index]
+  ) {
+    index += 1;
+  }
+  return `${"../".repeat(fromParts.length - index)}${toParts.slice(index).join("/")}`;
+}

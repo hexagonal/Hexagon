@@ -806,11 +806,13 @@ describe("§2.2 / Comments §6 — a file's comments are cut with its modules", 
     // line the header stood on, which emission has no line for.
     expect(javascript("Numbers")).toBe(
       "// above the first header\n\n\n// Numbers own line\n" +
-        "const answer = 21;\nexport { answer };\n",
+        "const answer = 21;\nexport { answer };\n" +
+        "//# sourceMappingURL=Numbers.js.map\n",
     );
     expect(javascript("Main")).toBe(
       "// written above the second header\n\n\n// Main own line\n" +
-        "const doubled = 42;\nexport { doubled };\n",
+        "const doubled = 42;\nexport { doubled };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 });

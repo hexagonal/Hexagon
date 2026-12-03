@@ -81,7 +81,8 @@ describe("the alias yields the plain name to the declaration", () => {
         "const far = Point_1.getX(Point_1.make(1.0, 2.0));\n" +
         "export { Point };\n" +
         "export { mine };\n" +
-        "export { far };\n",
+        "export { far };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 });
@@ -95,7 +96,8 @@ describe("the rename is collision-only", () => {
     ]])).toBe(
       'import * as Point from "./Point.js";\n' +
         "const far = Point.getX(Point.make(1.0, 2.0));\n" +
-        "export { far };\n",
+        "export { far };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 
@@ -152,7 +154,8 @@ describe("a contestant that binds nothing in JavaScript is no contestant", () =>
         'import * as Types from "./Types.js";\n' +
         "\n" +
         "const four = Lib.twice(2);\n" +
-        "export { four };\n",
+        "export { four };\n" +
+        "//# sourceMappingURL=Main.js.map\n",
     );
   });
 
