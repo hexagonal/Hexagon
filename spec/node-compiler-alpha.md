@@ -8,6 +8,9 @@ approved. Engineering choices are recorded separately from user approvals;
 this document grants no publication authorization. The discovery-error
 distinction in section 13.2 is also approved. Sections 13–16 record the source
 audit, engineering recommendations and root-selection implementation design.
+Amended 2026-12-03 (#1671): every build writes a source map for each module
+(`source-maps.md`), so §4's output row includes them and its deferred list no
+longer names them.
 
 ## 1. Goal
 
@@ -112,7 +115,7 @@ package, and the published version is verified through that same workflow.
 | Roots | Explicit source files; no automatic root selection |
 | Discovery | Existing host and `hexagon.json` rules |
 | Output directory | `dist` by default |
-| Output | Complete required JavaScript graph and applicable `.d.ts` files |
+| Output | Complete required JavaScript graph, a source map for each module (`source-maps.md`) and applicable `.d.ts` files |
 | ESM boundary | Generated output `package.json` declaring `"type": "module"` |
 | Execution | User invokes Node on the emitted root; no `hexc run` initially |
 | Checking effects | Neither checking nor building evaluates user code |
@@ -122,7 +125,7 @@ package, and the published version is verified through that same workflow.
 | Platforms | Linux, macOS and Windows, contingent on passing installation tests |
 | Stability | Experimental release; no stable public compiler API promise |
 
-Deferred: watch mode, bundling, source maps, standalone native executables,
+Deferred: watch mode, bundling, standalone native executables,
 automatic root selection, a dedicated package manager and completion of every
 remaining language feature. Experimental library APIs retain their status.
 
