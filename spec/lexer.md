@@ -5,6 +5,7 @@
 **Revised 2026-11-13 (#1538):** §7, §8.2, §8.3, §10 and §11: comments are `--`, `{- -}` and `{-- -}`; `--` is no longer two minus tokens; `//`, `(*` and a stray `*)` or `-}` join the refused spellings.
 **Revised 2026-11-14 (#1542):** §7, §8.1, §8.2, §10 and §11: `//` is a token, the fraction operator (Operators §6.4); its comment refusals are the parser's (Comments §3.1).
 **Revised 2026-11-16 (#1573):** §4.1, §4.2, §11 and §12: `do` is a hard keyword, the closing word of a `for` or `while` head, and `with` closes a `match` head (Lexer & Layout §2.4).
+**Revised 2026-12-03 (#1666):** §4.1 and §12: `assert` is a hard keyword, the body form that checks a condition (Exceptions §8.7).
 **Scope:** Source text, line endings and horizontal whitespace; identifiers and
 start-class classification; the complete hard and contextual keyword inventory; numeric
 and string literal lexing; the complete punctuation and operator inventory;
@@ -266,12 +267,12 @@ Hard keywords receive dedicated token kinds. A hard keyword is syntax in a **bar
 anywhere a construct can begin — and an ordinary name in §4.4's three name seats:
 
 ```text
-and         assume      attempt     bnot        catch       constraint
-derive      do          else        exception   export      extern
-false       finally     for         fun         honor       iff
-if          implies     import      in          let         match
-not         or          record      then        true        try
-type        var         while
+and         assert      assume      attempt     bnot        catch
+constraint  derive      do          else        exception   export
+extern      false       finally     for         fun         honor
+iff         if          implies     import      in          let
+match       not         or          record      then        true
+try         type        var         while
 ```
 
 The groups are:
@@ -279,11 +280,12 @@ The groups are:
 - declarations and modules: `constraint`, `exception`, `export`, `extern`, `fun`,
   `honor`, `import`, `let`, `record`, `type`, `var` — and `union`, formerly of
   this group, is contextual since the Set milestone (#373; §4.2);
-- expression and control forms: `assume`, `attempt`, `catch`, `do`, `else`, `for`,
-  `if`, `in`, `match`, `then`, `try`, `while` — `attempt` and `assume` are the
-  body forms that handle a failure (Exceptions §8.2, §8.3), and `then` and `do`
-  are closing words, `then` ending a conditional's head and `do` a `for` or
-  `while` head (Lexer & Layout §2.4);
+- expression and control forms: `assert`, `assume`, `attempt`, `catch`, `do`,
+  `else`, `for`, `if`, `in`, `match`, `then`, `try`, `while` — `attempt` and
+  `assume` are the body forms that handle a failure (Exceptions §8.2, §8.3),
+  `assert` the body form that checks a condition (Exceptions §8.7), and `then`
+  and `do` are closing words, `then` ending a conditional's head and `do` a
+  `for` or `while` head (Lexer & Layout §2.4);
 - word operators: `and`, `bnot`, `iff`, `implies`, `not`, `or` — `bnot` the bitwise complement (`bitwise.md` §3.1), whose binary siblings `band`, `bor`, and `bxor` are contextual (§4.2);
 - reserved redirect words: `false`, `true` — formerly Bool literals, now reserved
   spellings whose only role is a diagnostic (see below) *(corrected 2026-07-29,
@@ -824,3 +826,4 @@ let y = 2 // a note -- the syntax error at `note`, with "for a comment, write `-
 | `pure` and `conduit` take no report of their own before an extern row's keyword (#1185); FFI Part 4 §4.5 | §4.3 |
 | `bnot` hard; `band`/`bor`/`bxor` contextual in the operator seat after a complete operand; `0x`/`0o`/`0b` integer literals, lowercase prefix, `n` suffix only; `&`/`^`/`~` redirect to the words (`bitwise.md`) | §4.1, §4.2, §5, §8.3, §10 |
 | *(#1573)* `do` is a hard keyword, the closing word of a `for` or `while` head; `with` stays contextual and gains a second seat, directly after a `match` head's complete scrutinee, where it closes the head (Lexer & Layout §2.4); `let with = 3` and `.with(…)` keep their meaning | §4.1, §4.2, §11 |
+| *(#1666)* `assert` is a hard keyword, the body form that checks a condition (Exceptions §8.7); a program's own `assert` stands only in §4.4's name seats, where each refusal names its rewrite | §4.1 |

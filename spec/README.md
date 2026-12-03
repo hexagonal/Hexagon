@@ -47,7 +47,7 @@ Every normative owner appears exactly once. The explicitly marked router and gui
 | Control | `operators-logic-precedence.md` | operator inventory, precedence, pipe, `if/then/else`, bracket grammar |
 | Control | `pattern-matching.md` | patterns, exhaustiveness, binders |
 | Control | `pattern-declarations.md` | the `pattern` declaration: a pure `view`, an optional `build`, the expected-type door |
-| Control | `exceptions.md` | `exception` and `fault`, `throw`, `try`/`catch` and the `fault` pattern, `attempt` and `assume`, `JsError`, branded representation |
+| Control | `exceptions.md` | `exception` and `fault`, `throw`, `try`/`catch` and the `fault` pattern, `attempt`, `assume` and `assert`, `JsError`, branded representation |
 | Control | `loops-ranges-iteration.md` | `for`/`while`, `Range`, `Seq` semantics, `Iterable` machinery |
 | Control | `method-syntax.md` | dot calls, `CompanionOf`, the subject the program's text decides |
 | Control | `division-remainder.md` | division/remainder/modulo semantics; the refusal of a divisor written as a literal zero at every exact division |

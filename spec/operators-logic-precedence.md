@@ -1,6 +1,6 @@
 # Hexagon Spec — Operators, Logic & Precedence
 
-**Status:** Decided (v1), except items explicitly marked deferred. Amended 2026-11-13 (#1538): §6.2 says that two minus signs are written apart. Amended 2026-11-14 (#1542): `//` writes a fraction, at its own level 5 (§3, §6.4). Amended 2026-11-14 (#1545): a divisor or bottom written as a literal zero is refused when the program is compiled (§6.1, §6.4, §15; Division & Remainder §12). Amended 2026-11-16 (#1561): §11.3, the formatter never collapses a multiline conditional (Canonical Layout §1). Amended 2026-11-16 (#1573): a condition runs from `if` to its `then` and may be carried across lines (§11.1–§11.3, §15; Lexer & Layout §2.4), and a loop's body written on its head's line eats to the right (§3, §3.2). Amended 2026-11-16 (#1590): §12, a line ending in `:=` opens a block for the RHS (Lexer & Layout §2.1). Amended 2026-11-17 (#1602): §11.3, a conditional stays on one line up to 60 code points, and an `else if` chain never does (Canonical Layout §15).
+**Status:** Decided (v1), except items explicitly marked deferred. Amended 2026-11-13 (#1538): §6.2 says that two minus signs are written apart. Amended 2026-11-14 (#1542): `//` writes a fraction, at its own level 5 (§3, §6.4). Amended 2026-11-14 (#1545): a divisor or bottom written as a literal zero is refused when the program is compiled (§6.1, §6.4, §15; Division & Remainder §12). Amended 2026-11-16 (#1561): §11.3, the formatter never collapses a multiline conditional (Canonical Layout §1). Amended 2026-11-16 (#1573): a condition runs from `if` to its `then` and may be carried across lines (§11.1–§11.3, §15; Lexer & Layout §2.4), and a loop's body written on its head's line eats to the right (§3, §3.2). Amended 2026-11-16 (#1590): §12, a line ending in `:=` opens a block for the RHS (Lexer & Layout §2.1). Amended 2026-11-17 (#1602): §11.3, a conditional stays on one line up to 60 code points, and an `else if` chain never does (Canonical Layout §15). Amended 2026-12-03 (#1666): the body form `assert` eats to the right, as `assume` does (§3, §3.2, §15), and §3.3's pipe example names a function of the program's own, `check`.
 **Scope:** The complete v1 operator inventory; the precedence and associativity table; word-based logical operators (`not`, `and`, `or`, `implies`, `iff`) and their desugarings; comparison operators, chaining, and the single-evaluation rule; arithmetic operators including `**`; the concatenation operator `++`; the pipe operator `|>`; the fraction form `//`; the `if … then … else` expression (mandatory `then`; `else` omissible as `Unit` sugar, §11.2); the grammatical placement of `..`, `:=`, `=>`, `[]`, `.`, and call syntax.
 **Not in scope:** Semantics of indexing/slicing (`xs[i]`, `xs[lo..hi]`) beyond precedence — owed to the collections/indexing spec. Semantics of `Range` construction — Loops, Ranges & Iteration spec is authoritative; this spec only fixes `..`'s precedence. `match` — pattern-matching spec; referenced here only as a member of the eats-to-the-right family. Constraint mechanics (dictionary passing, coherence) — Constraints spec.
 **Companions:** Constraints (operator→member elaboration targets, prelude constraint listing), Primitive Types (per-type instance inventories, `Ord String`), Numeric Literals (literal elaboration under operators), Loops/Ranges/Iteration (`..` semantics, `while`/`for` condition grammar by reference), Statements/Blocks/Mutability (`:=` semantics, discard rule), Exceptions (edit note §14.2), Functions (`=>`, header sugar).
@@ -82,7 +82,7 @@ Deliberately absent (see §13 for reasoning): `%`, `^`, `&&`, `||`, `!` (bare), 
 | **16** | `implies` | right | Implication |
 | **17** (loosest infix) | `iff` | left | Biconditional |
 | **18** | `\|>` | left | Pipe |
-| — | `=>`, `if/then/else`, `match`, `for`/`while … do`, `attempt`, `assume` | eats-to-the-right (§3.2) | Prefix expression forms |
+| — | `=>`, `if/then/else`, `match`, `for`/`while … do`, `attempt`, `assume`, `assert` | eats-to-the-right (§3.2) | Prefix expression forms |
 | — | `:=` | non-associative, statement-level | Assignment (§12) |
 
 The bitwise levels (2, 8–10) take Lean 4's `~~~`, `&&&`, `^^^`, `|||` positions (`bitwise.md` §3.2). The logic tail (12–17) mirrors Lean 4's ordering exactly: comparisons above `¬` above `∧` above `∨` above `→` (right-associative) above `↔`. `implies` right-associativity is the logic convention (`a → b → c` ≡ `a → (b → c)`); `iff` left-associativity matches Lean's `↔`.
@@ -101,7 +101,7 @@ The early draft placed `not` above the comparisons (C-family habit), making `not
 
 ### 3.2 Eats-to-the-right forms
 
-`=>` (lambda), `if … then … else` (§11), `match`, the loops `for … do` and `while … do` (Loops §2.1, §4), and the body forms `attempt` and `assume` (Exceptions §8.2, §8.3) are **prefix expression forms whose body extends as far right as possible** — maximal munch, ended only by a closing delimiter, a layout boundary, or end of input. They have no level number because they are not infix: they may appear (a) anywhere parenthesized, and (b) bare as the **final operand** of any infix expression, where they swallow the rest of the line.
+`=>` (lambda), `if … then … else` (§11), `match`, the loops `for … do` and `while … do` (Loops §2.1, §4), and the body forms `attempt`, `assume` and `assert` (Exceptions §8.2, §8.3, §8.7) are **prefix expression forms whose body extends as far right as possible** — maximal munch, ended only by a closing delimiter, a layout boundary, or end of input. They have no level number because they are not infix: they may appear (a) anywhere parenthesized, and (b) bare as the **final operand** of any infix expression, where they swallow the rest of the line.
 
 ```
 1 + if c then a else b -- 1 + (if c then a else b)
@@ -110,11 +110,11 @@ f(x) + match y with ... -- match is the right operand of +
 x => x |> f -- the whole pipe is the lambda body
 ```
 
-A loop's body eats to the right where it is written on its head's line, after `do`, exactly as a branch after `then` does: `for name in names do name |> print` runs `name |> print` for every `name`. No forced parentheses when the form is rightmost — that is the point. A bare eats-right form in a *non-final* operand position is a parse error with the fixit "parenthesize the `if`/lambda/`match`" (or the loop, the `attempt` or the `assume`). So `assume Int.parse^(s) |> f` is `assume (Int.parse^(s) |> f)`: a pipe stage runs after its left side, and there is no `|> assume`.
+A loop's body eats to the right where it is written on its head's line, after `do`, exactly as a branch after `then` does: `for name in names do name |> print` runs `name |> print` for every `name`. No forced parentheses when the form is rightmost — that is the point. A bare eats-right form in a *non-final* operand position is a parse error with the fixit "parenthesize the `if`/lambda/`match`" (or the loop, the `attempt`, the `assume` or the `assert`). So `assume Int.parse^(s) |> f` is `assume (Int.parse^(s) |> f)`: a pipe stage runs after its left side, and there is no `|> assume`. Likewise `assert xs |> isSorted` is `assert (xs |> isSorted)`, and there is no `|> assert`.
 
 ### 3.3 `|>` vs `=>`
 
-Pipe is the loosest infix operator, sitting just above the eats-right family. Two consequences, both intended: `xs |> Seq.map(x => x + 1)` parses the lambda inside `map`'s argument list, and `x => x |> f` parses the entire pipe as the lambda body (per §3.2 the lambda ate to the right). Everything logical pipes cleanly: `a and b |> assert` is `(a and b) |> assert`.
+Pipe is the loosest infix operator, sitting just above the eats-right family. Two consequences, both intended: `xs |> Seq.map(x => x + 1)` parses the lambda inside `map`'s argument list, and `x => x |> f` parses the entire pipe as the lambda body (per §3.2 the lambda ate to the right). Everything logical pipes cleanly: `a and b |> check` is `(a and b) |> check`.
 
 ---
 
@@ -589,7 +589,7 @@ The floored convention recorded as decided in Primitive Types §2 is **downgrade
 | `r / 0` at `Rat`, in any spelling: a divisor written as a literal zero | "division by zero: `r / 0` has no value; write the divisor that was meant", with the note "a divisor written as a literal is checked when the program is compiled" (§6.1; Division & Remainder §12.5) |
 | A zero bottom or `Rat` divisor not written as a literal | runtime `DivideByZeroFault`, "Rat.create: bottom is zero" or "Rat.divide: divisor is zero" (§6.1, §6.4) |
 | `1..2..3` | "`..` does not chain; a range has exactly two endpoints" |
-| Eats-right form in non-final operand position | parse error + "parenthesize the `if` / lambda / `match`" (or the loop, the `attempt` or the `assume`, §3.2) |
+| Eats-right form in non-final operand position | parse error + "parenthesize the `if` / lambda / `match`" (or the loop, the `attempt`, the `assume` or the `assert`, §3.2) |
 | `if` whose condition meets anything but `then`: the end of its item, or a token that cannot continue it, such as a deeper line meant as the branch (§11.2; Lexer & Layout §2.4) | parse error at the `if` + "`if` requires `then`; write `if condition then` before the indented true branch", with a fixit ending the condition's last line with `then`; the lines the condition took in draw no report of their own |
 | Else-less `if` whose `then` branch is not `Unit` | type error + fixit "an `if` without `else` produces `Unit`; its `then` branch is `String` — add an `else` branch to produce a value" |
 | `x := y := z` | "`:=` does not chain; assignment produces `Unit`" |
@@ -629,6 +629,7 @@ The floored convention recorded as decided in Primitive Types §2 is **downgrade
 | *(#1542)* `//` writes a fraction: a structural form that builds and takes apart the prelude's `Rat`, by identity, through `Rat.create`, `top` and `bottom`; level 5, between unary minus and `*` `/` (Julia's level, ruled over Lean's); non-associative and non-chaining; both sides integers at `BigInt` seats, a `Rat`, `Dec` or `Float` side refused with `/` named; a zero bottom faults at run time; the table is 18 levels | §3, §6.4, §13 |
 | Bitwise words `band`/`bor`/`bxor` (contextual) and `bnot` (hard) elaborate to `Bitwise`; Lean levels — `bnot` 2 above `**`, `band` 8 > `bxor` 9 > `bor` 10 between additive and `..`; the table is 18 levels; `Bitwise` is a tower rung, so `Nat`/`Int`/`BigInt` operands meet at the wider home and a written face lifts (`bitwise.md` §5.1) | §1.1, §3; `bitwise.md` |
 | *(#1545)* A bottom of `//`, or a divisor of `/` at `Rat`, written as a literal zero is refused when the program is compiled, as at every exact division (Division & Remainder §12); a zero the text does not write faults at run time | §6.1, §6.4, §15 |
+| *(#1666)* `assert` joins the eats-to-the-right forms, as `assume` did (Exceptions §8.7): it checks everything to its right, and there is no `\|> assert`; §3.3's pipe example names the program's own `check` | §3, §3.2, §3.3, §15 |
 
 ---
 
