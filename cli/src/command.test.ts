@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, test } from "vitest";
 import { normalizePath } from "../../host/src/index.js";
-import { fileHasIdentity, runCommand } from "./command.js";
+import { type BuiltOutput, fileHasIdentity, runCommand } from "./command.js";
 import type { writeOutput } from "./output.js";
 
 const temporary: string[] = [];
@@ -66,9 +66,15 @@ describe("CLI project integration", () => {
       "src/Main.hex": "module Main\n\nexport let answer: Int = 42\n",
     });
     let request: Parameters<typeof writeOutput>[0] | undefined;
+    let built: BuiltOutput | undefined;
     const io = capture(root, async (given) => { request = given; });
-    expect(await runCommand(["build", "src/Main.hex"], io.context), io.stderr()).toBe(0);
+    expect(await runCommand(["build", "src/Main.hex"], { ...io.context, built: (output) => { built = output; } }), io.stderr()).toBe(0);
     const canonicalRoot = normalizePath(await realpath(root));
+    // What a host that runs the program (the editor's debug command) is told.
+    expect(built).toEqual({
+      outputDirectory: join(canonicalRoot, "dist"),
+      entries: [join(canonicalRoot, "dist/Main.js")],
+    });
     expect(request?.projectDirectory).toBe(canonicalRoot);
     expect(request?.outputDirectory).toBe(join(canonicalRoot, "dist"));
     expect([...request!.artifacts.keys()]).toEqual(expect.arrayContaining(["Main.js", "Main.d.ts", "package.json"]));

@@ -37,8 +37,9 @@ a hover names a document and a position, never a pane: a selection left in
 another pane is not sent, but with one file open in two panes, a pointer in the
 other pane inside the range the active one has selected sends that selection.
 
-`npm run build` produces two bundles in `dist/`: `extension.cjs`, and
-`server.cjs`, which is the language server and the compiler it embeds. The
+`npm run build` produces three bundles in `dist/`: `extension.cjs`;
+`server.cjs`, which is the language server and the compiler it embeds; and
+`builder.cjs`, the CLI's build, for debugging. The
 extension ships its own copy of the server rather than resolving one from the
 machine, so the version that answers is always the version that was tested with
 this grammar.
@@ -61,6 +62,7 @@ none of them describes the project:
 | `hexagon.format.collapseExtraSpaces` | Make every gap where the layout calls for one space exactly one space. Off until turned on. |
 | `hexagon.format.leaveTrailingCommasAsWritten` | Add no trailing commas. Off, formatting adds one after the last item of every list whose closing bracket begins its line; either way, a written comma is kept. |
 | `hexagon.format.applyWidthLimits` | Also spread a construct on one line that is wider than its width limit, or never stands on one line, though its line fits. Off until turned on. |
+| `hexagon.debug.stepIntoLibraryCode` | Step into the standard library's code when debugging. Off until turned on. |
 | `hexagon.trace.server` | Log the traffic between extension and server. |
 
 Format Document and Format Selection are VS Code's own commands, served by the
@@ -99,6 +101,28 @@ sources for its registered standard-library members. The compiler still checks
 that each replacement is present and unambiguous, and assigns its registered
 prelude, library, or runtime role. Neither a module name nor `hexagon.json`
 establishes that authority.
+
+## Debugging
+
+Breakpoints can be set in `.hex` files. **Debug Hexagon Program**, in the
+Command Palette and on the editor's run menu, builds the program whose root is
+the open file, as `hexc build` does, into the project's `dist`, then runs the
+module it emitted under VS Code's own JavaScript debugger with Node. The
+debugger reads the source maps the build writes beside each module
+(`spec/source-maps.md`), so it stops at your `.hex` lines and steps through
+them. If the build fails, its report is in the **Hexagon Build** output and
+nothing runs. There is no debugger of Hexagon's own: this is VS Code's, with
+the map telling it where each statement came from.
+
+Stepping into a call passes over the standard library's code and stops in your
+own code again, unless `hexagon.debug.stepIntoLibraryCode` is on. It always
+passes over the runtime's helpers, which have no Hexagon source. The launch
+does this with the debugger's `skipFiles` list (`src/debug.ts`), matched
+against the library's emitted modules under `dist/Hex/`, because VS Code's
+debugger does not read a map's `ignoreList`. The build itself is the CLI's,
+bundled as `dist/builder.cjs` and loaded only when a program is debugged.
+
+Values show as the JavaScript objects that represent them.
 
 ## Installing it locally
 

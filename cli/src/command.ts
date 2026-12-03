@@ -23,6 +23,14 @@ interface CommandContext {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly write?: typeof writeOutput;
+  /** Told where a successful build wrote, and its emitted roots: for a host that runs them. */
+  readonly built?: (output: BuiltOutput) => void;
+}
+
+/** Where a build wrote its output, and the emitted root modules' paths in it. */
+export interface BuiltOutput {
+  readonly outputDirectory: string;
+  readonly entries: readonly string[];
 }
 
 class ProjectError extends Error {
@@ -121,6 +129,7 @@ export async function runCommand(
       dependencyDirectories: program.packages.map(({ directory }) => directory),
     });
     const entries = emittedRootPaths(compiled, outputDirectory);
+    context.built?.({ outputDirectory, entries });
     context.stdout(
       entries.length === 0
         ? `Built ${compiled.modules.length} modules in ${outputDirectory}.\n`

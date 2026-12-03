@@ -32,6 +32,11 @@
         "configuration": "./language-configuration.json"
       }
     ],
+    "breakpoints": [
+      {
+        "language": "hexagon"
+      }
+    ],
     "grammars": [
       {
         "language": "hexagon",
@@ -100,6 +105,11 @@
           "default": false,
           "markdownDescription": "Also spread a construct written on one line that is wider than its width limit when formatting, though its line fits: a conditional, a loop, a chain, a call's arguments, a record, a record or union declaration or a lambda over 60, a match arm or an `and`/`or` over 80, and an `else if` chain or a nested conditional however short. Formatting never joins lines, so a construct already spread stays spread."
         },
+        "hexagon.debug.stepIntoLibraryCode": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Step into the standard library's code when debugging with **Debug Hexagon Program**. Off, stepping into a library function passes over it and stops in your own code again. The runtime's helpers are always passed over."
+        },
         "hexagon.trace.server": {
           "type": "string",
           "enum": [
@@ -122,11 +132,33 @@
       {
         "command": "hexagon.restartLanguageServer",
         "title": "Hexagon: Restart Language Server"
+      },
+      {
+        "command": "hexagon.debugProgram",
+        "title": "Debug Hexagon Program",
+        "category": "Hexagon",
+        "icon": "$(debug-alt)"
       }
-    ]
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "hexagon.debugProgram",
+          "when": "editorLangId == hexagon"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "hexagon.debugProgram",
+          "when": "resourceLangId == hexagon",
+          "group": "navigation@1"
+        }
+      ]
+    }
   },
   "scripts": {
-    "build": "npm run build:server && npm run build:extension",
+    "build": "npm run build:server && npm run build:builder && npm run build:extension",
+    "build:builder": "esbuild ../../cli/src/command.ts --bundle --platform=node --format=cjs --target=node20 --outfile=dist/builder.cjs",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/extension.cjs",
     "build:server": "esbuild ../../language-server/src/main.ts --bundle --platform=node --format=cjs --target=node20 --outfile=dist/server.cjs",
     "check": "tsc -p tsconfig.json --noEmit",
