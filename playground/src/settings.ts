@@ -2,8 +2,8 @@ import type { PlaygroundFormatOptions, PlaygroundInlayHint } from "./protocol";
 
 /**
  * The playground's settings, the ones its `Settings…` window lists: which inlay
- * hints the editor shows, whether the run's input box is on the page, and the
- * four formatting options. Each starts off and stays off until the dev turns it
+ * hints the editor shows, whether the run's input box is on the page, whether
+ * a run has a time limit, and the four formatting options. Each starts off and stays off until the dev turns it
  * on, as the extension's own settings do.
  */
 export interface PlaygroundSettings {
@@ -15,6 +15,8 @@ export interface PlaygroundSettings {
   readonly regexGroupHints: boolean;
   /** The input box under the editor, the run's standard input (`spec/program-io.md` §6). */
   readonly inputBox: boolean;
+  /** Whether a run goes on past the two seconds a run is otherwise given, for a stop at a breakpoint. */
+  readonly noTimeLimit: boolean;
   /** `hexagon.format.maximumLineLength` in the extension: a number, or `undefined` for Unlimited. */
   readonly maximumLineLength: number | undefined;
   /** `hexagon.format.collapseExtraSpaces` in the extension. */
@@ -33,6 +35,7 @@ export const defaultPlaygroundSettings: PlaygroundSettings = {
   colourHints: false,
   regexGroupHints: false,
   inputBox: false,
+  noTimeLimit: false,
   maximumLineLength: undefined,
   collapseExtraSpaces: false,
   leaveTrailingCommasAsWritten: false,
@@ -79,6 +82,13 @@ export const settingRows: readonly SettingRow[] = [
     label: "Input box",
     description:
       "Show a box under the editor whose text a run reads as its standard input, with `Stdio.readText` or `Stdio.readTextLossy`. While it is hidden, a run reads no input.",
+  },
+  {
+    key: "noTimeLimit",
+    group: "Running",
+    label: "No time limit",
+    description:
+      "Let a run go on past two seconds, as it must while it is stopped at a breakpoint in the browser's developer tools. The run ends when the program does, or when you run again or edit the program.",
   },
   {
     key: "maximumLineLength",
@@ -138,6 +148,7 @@ export function parseSettings(stored: string | null | undefined): PlaygroundSett
     colourHints: flag("colourHints"),
     regexGroupHints: flag("regexGroupHints"),
     inputBox: flag("inputBox"),
+    noTimeLimit: flag("noTimeLimit"),
     maximumLineLength: lineLengthOf(entry("maximumLineLength")),
     collapseExtraSpaces: flag("collapseExtraSpaces"),
     leaveTrailingCommasAsWritten: flag("leaveTrailingCommasAsWritten"),

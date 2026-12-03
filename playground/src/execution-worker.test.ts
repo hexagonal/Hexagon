@@ -181,3 +181,23 @@ describe("an uncaught throw is reported by name", () => {
     expect(failureAt(harness.posted, 9)).toBe(expected);
   });
 });
+
+describe("each module runs with its map", () => {
+  test("a program's module links its map after its imports are linked, and the runtime links none", async () => {
+    harness.linked.length = 0;
+    const request = execute(90, 'import Stdio\n\nStdio.writeLine~("mapped")\n');
+
+    await harness.send(request);
+
+    expect(harness.posted.at(-1)).toMatchObject({ kind: "execute-success", version: 90 });
+    const link = "//# sourceMappingURL=data:application/json;charset=utf-8;base64,";
+    const entry = harness.linked.find((text) => text.includes('writeLine("mapped")'))!;
+    expect(entry).toMatch(/^import \* as Stdio from "file:/u);
+    const map = entry.slice(entry.indexOf(link) + link.length, -1);
+    const entryModule = request.modules.find(({ path }) => path === request.entryPath)!;
+    expect(new TextDecoder().decode(Uint8Array.from(atob(map), (c) => c.charCodeAt(0))))
+      .toBe(entryModule.sourceMap);
+    const runtime = harness.linked.find((text) => text.startsWith("const __global_"))!;
+    expect(runtime).not.toContain("sourceMappingURL");
+  });
+});

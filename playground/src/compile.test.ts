@@ -1587,3 +1587,97 @@ describe("the `.d.ts` pane shows the shipped declaration file", () => {
     }]);
   });
 });
+
+describe("each module the worker runs carries its source map", () => {
+  /** The map's stops, each as the text from it to its line's end, in the JavaScript and in its source. */
+  const stopsOf = (javascript: string, sourceMap: string): [string, string][] => {
+    const map = JSON.parse(sourceMap) as { sources: string[]; sourcesContent: string[]; mappings: string };
+    const digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const numbers = (segment: string): number[] => {
+      const values: number[] = [];
+      let value = 0;
+      let shift = 0;
+      for (const character of segment) {
+        const digit = digits.indexOf(character);
+        value += (digit & 31) << shift;
+        shift += 5;
+        if (digit & 32) continue;
+        values.push(value & 1 ? -(value >> 1) : value >> 1);
+        value = 0;
+        shift = 0;
+      }
+      return values;
+    };
+    const generatedLines = javascript.split("\n");
+    const stops: [string, string][] = [];
+    let source = 0;
+    let sourceLine = 0;
+    let sourceColumn = 0;
+    map.mappings.split(";").forEach((segments, line) => {
+      let column = 0;
+      for (const segment of segments === "" ? [] : segments.split(",")) {
+        const [dColumn, dSource, dLine, dSourceColumn] = numbers(segment);
+        column += dColumn!;
+        source += dSource!;
+        sourceLine += dLine!;
+        sourceColumn += dSourceColumn!;
+        stops.push([
+          generatedLines[line]!.slice(column),
+          map.sourcesContent[source]!.split("\n")[sourceLine]!.slice(sourceColumn),
+        ]);
+      }
+    });
+    return stops;
+  };
+
+  test("names the buffer, carries its text, and maps the text the worker runs", () => {
+    const response = compileSource(1, specializations.source);
+    expect(response.kind).toBe("compile-success");
+    if (response.kind !== "compile-success") return;
+    const entry = response.executionModules.find(({ path }) => path === response.entryPath)!;
+    const map = JSON.parse(entry.sourceMap!) as Record<string, unknown>;
+    expect(map).toMatchObject({
+      version: 3,
+      file: "Specializations.js",
+      sources: ["hex:///main.hex"],
+      sourcesContent: [specializations.source],
+    });
+    // The Playground re-emits each module with its private editions shown
+    // (`plusNat`), so a map of the project's own emission would be lines off.
+    expect(entry.javascript).toContain("function plusNat(");
+    expect(stopsOf(entry.javascript, entry.sourceMap!)).toEqual([
+      ["__Num_a.add(x, y);", "x + y"],
+      ["return x + y;", "x + y"],
+      ["return x + y;", "x + y"],
+      ["return x + y;", "x + y"],
+      ["return x + y;", "x + y"],
+      ["logString(String(plusInt(20, 22)));", 'Debug.log("${plus(20, 22)}")'],
+      ["logString(String(plusFloat(20.0, 1.5)));", 'Debug.log("${plus(20, 1.5)}")'],
+      ["logString(String(plusBigInt(10n, 20n)));", 'Debug.log("${plus(10n, 20n)}")'],
+      ["const count = 3;", "let count = 3"],
+      ["const cost = 1.50;", "let cost = 1.50"],
+      ["const total = count * cost;", "let total = count * cost"],
+      ["logString(String(total));", 'Debug.log("${total}")'],
+    ]);
+  });
+
+  test("names a library module by its place, with its text, and gives the runtime none", () => {
+    const response = compileSource(1, MAIN + "import Stdio\n\nStdio.writeLine~(\"${[1, 2, 3]}\")\n");
+    expect(response.kind).toBe("compile-success");
+    if (response.kind !== "compile-success") return;
+    const runtime = response.executionModules.find(({ path }) => path === "/hex.hex")!;
+    expect(runtime.sourceMap).toBeUndefined();
+    const modules = response.executionModules.filter((module) => module !== runtime);
+    expect(modules.length).toBeGreaterThan(1);
+    for (const module of modules) {
+      const map = JSON.parse(module.sourceMap!) as { sources: string[]; sourcesContent?: string[] };
+      if (module.path === response.entryPath || map.sources.length === 0) continue;
+      expect(map.sources).toEqual([`hex://${module.path}`]);
+      expect(map.sourcesContent![0]).toMatch(/^(--.*\n|\s*\n)*module /);
+    }
+    const stdio = response.executionModules.find(({ path }) => path === "/Hex/Stdio.hex")!;
+    expect(stopsOf(stdio.javascript, stdio.sourceMap!)).toContainEqual(
+      [expect.stringMatching(/^writeAll\(1, /u), 'writeAll~(1, "${text}\\n")'],
+    );
+  });
+});

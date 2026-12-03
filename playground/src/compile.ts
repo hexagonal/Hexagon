@@ -206,6 +206,8 @@ function compileWorkspace(
       ...outputs.map(({ module, javascript }) => ({
         path: module.path,
         javascript: javascript.text,
+        // Of this re-emission, which the worker runs, not of the project's.
+        sourceMap: project.sourceMapOf(module, javascript).text,
       })),
     ],
     // The entry, by the same key, so the worker looks it up where it was put.
