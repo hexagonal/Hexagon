@@ -75,6 +75,12 @@ export interface GeneratedSection {
 export interface ExecutableModule {
   readonly path: string;
   readonly javascript: string;
+  /**
+   * The module's source map (`spec/source-maps.md` §1), naming its `.hex`
+   * sources by `hex:///` and carrying their text. Absent for the runtime
+   * module, which has no Hexagon source.
+   */
+  readonly sourceMap?: string;
 }
 
 export interface CompileSuccess {

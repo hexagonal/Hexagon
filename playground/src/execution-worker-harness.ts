@@ -28,12 +28,15 @@ export interface WorkerHarness {
   readonly send: (request: ExecutionRequest) => Promise<void>;
   readonly posted: unknown[];
   readonly native: string[];
+  /** The text of each module the worker has made a URL for, run after run. */
+  readonly linked: string[];
 }
 
 export const harness: WorkerHarness = {
   send: () => Promise.reject(new Error("worker not loaded")),
   posted: [],
   native: [],
+  linked: [],
 };
 
 /** Stubs what the worker needs, then loads it and points `harness` at it. */
@@ -74,10 +77,13 @@ export async function installWorkerHarness(): Promise<void> {
   expect(OriginalBlob).toBeTypeOf("function");
 
   let objectUrls = 0;
+  const linked: string[] = [];
   host.URL.createObjectURL = (blob: Blob): string => {
     objectUrls += 1;
     const file = paths.join(os.tmpdir(), `${prefix}-${objectUrls}.mjs`);
-    fs.writeFileSync(file, blobText.get(blob as unknown as object) ?? "");
+    const text = blobText.get(blob as unknown as object) ?? "";
+    linked.push(text);
+    fs.writeFileSync(file, text);
     const href = url.pathToFileURL(file).href;
     files.set(href, file);
     return href;
@@ -113,6 +119,7 @@ export async function installWorkerHarness(): Promise<void> {
   Object.assign(harness, {
     posted,
     native,
+    linked,
     send: async (request: ExecutionRequest): Promise<void> => {
       await handler!({ data: request });
     },

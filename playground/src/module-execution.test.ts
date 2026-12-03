@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { linkModule, resolveModulePath } from "./module-execution";
+import { linkModule, resolveModulePath, withInlineSourceMap } from "./module-execution";
 
 describe("playground module execution", () => {
   test("resolves emitted JavaScript specifiers back to virtual Hexagon paths", () => {
@@ -44,5 +44,24 @@ describe("playground module execution", () => {
       'import process from "blob:process";\n' +
       'import { join } from "node:path";\n',
     );
+  });
+
+  test("appends a module's map as a base64 data: URL that decodes to the map, UTF-8 and all", () => {
+    const map = '{"version":3,"sources":["hex:///Mगणित.hex"],"sourcesContent":["let π = \'😀\'"]}\n';
+    const linked = withInlineSourceMap("const x = 1;\n", map);
+    const [code, link] = linked.split("//# sourceMappingURL=");
+    expect(code).toBe("const x = 1;\n");
+    const prefix = "data:application/json;charset=utf-8;base64,";
+    expect(link!.startsWith(prefix)).toBe(true);
+    expect(link!.endsWith("\n")).toBe(true);
+    const bytes = Uint8Array.from(atob(link!.slice(prefix.length, -1)), (c) => c.charCodeAt(0));
+    expect(new TextDecoder().decode(bytes)).toBe(map);
+  });
+
+  test("starts the link on a line of its own, and encodes a map longer than one chunk", () => {
+    const map = `{"mappings":"${"A".repeat(0x8000 * 2 + 7)}"}`;
+    const linked = withInlineSourceMap("f()", map);
+    expect(linked.startsWith("f()\n//# sourceMappingURL=data:")).toBe(true);
+    expect(atob(linked.slice(linked.indexOf("base64,") + 7, -1))).toBe(map);
   });
 });

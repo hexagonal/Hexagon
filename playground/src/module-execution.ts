@@ -20,6 +20,21 @@ export function linkModule(
   );
 }
 
+/**
+ * `javascript` with its source map written into its last line, as a host with
+ * no files writes it (`spec/source-maps.md` §3): a `data:` URL, which a
+ * browser's developer tools read for a Blob module as for a file.
+ */
+export function withInlineSourceMap(javascript: string, sourceMap: string): string {
+  const bytes = new TextEncoder().encode(sourceMap);
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  }
+  const separator = javascript === "" || javascript.endsWith("\n") ? "" : "\n";
+  return `${javascript}${separator}//# sourceMappingURL=data:application/json;charset=utf-8;base64,${btoa(binary)}\n`;
+}
+
 export function resolveModulePath(
   importerPath: string,
   specifier: string,

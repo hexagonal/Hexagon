@@ -1,6 +1,6 @@
 import { describeFailure, formatConsoleArguments } from "./execution";
 import { installHost, NODE_STAND_INS, type OutputStream, type PlaygroundHost } from "./host-modules";
-import { linkModule } from "./module-execution";
+import { linkModule, withInlineSourceMap } from "./module-execution";
 import type {
   ExecuteOutput,
   ExecutionRequest,
@@ -58,7 +58,10 @@ self.addEventListener("message", async (event: MessageEvent<ExecutionRequest>) =
       );
     }
     for (const module of request.modules) {
-      const linked = linkModule(module.javascript, module.path, moduleUrls);
+      // Linking rewrites import lines only, and no stop stands on one, so the
+      // map written for the module before linking still holds.
+      const imported = linkModule(module.javascript, module.path, moduleUrls);
+      const linked = module.sourceMap === undefined ? imported : withInlineSourceMap(imported, module.sourceMap);
       moduleUrls.set(
         module.path,
         URL.createObjectURL(new Blob([linked], { type: "text/javascript" })),

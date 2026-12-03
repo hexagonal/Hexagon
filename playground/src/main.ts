@@ -465,17 +465,27 @@ function runCurrentProgram(): void {
   stopExecution();
   state.output = [];
   state.activeTab = "output";
-  runButton.disabled = true;
+  const limited = !settingOn(settingsState, "noTimeLimit");
+  // Without a limit, Run stays ready, and pressing it ends this run for the next.
+  runButton.disabled = limited;
   compileStatus.textContent = "Running…";
   renderTabs();
   renderResult();
 
   const version = state.sourceVersion;
-  executionWorker = new Worker(new URL("./execution-worker.ts", import.meta.url), {
+  const worker = new Worker(new URL("./execution-worker.ts", import.meta.url), {
     type: "module",
   });
-  executionWorker.addEventListener("message", (event: MessageEvent<ExecutionEvent>) => {
-    if (event.data.version !== version || version !== state.sourceVersion) return;
+  executionWorker = worker;
+  // Whether this run has ended. Its worker is kept, so the browser's developer
+  // tools go on listing its `.hex` sources and a breakpoint can be set for the
+  // next run; whatever it posts now is dropped. It is kept until the next run
+  // or edit, and, under the limit, no longer than the limit: work the program
+  // left scheduled may never end.
+  let ended = false;
+  const current = (): boolean => !ended && worker === executionWorker && version === state.sourceVersion;
+  worker.addEventListener("message", (event: MessageEvent<ExecutionEvent>) => {
+    if (event.data.version !== version || !current()) return;
     const response = event.data;
     if (response.kind === "execute-output") {
       state.output = [...state.output, { stream: response.stream, text: response.text }];
@@ -495,37 +505,44 @@ function runCurrentProgram(): void {
     compileStatus.textContent = response.kind === "execute-success"
       ? `Ran version ${version}.`
       : `Version ${version} failed at runtime.`;
+    ended = true;
     finishExecution();
     renderResult();
   });
-  executionWorker.addEventListener("error", (event) => {
-    if (version !== state.sourceVersion) return;
+  worker.addEventListener("error", (event) => {
+    if (!current()) return;
     state.output = [...state.output, { stream: "note", text: `Execution worker failed: ${event.message}` }];
     compileStatus.textContent = `Version ${version} failed at runtime.`;
+    ended = true;
     finishExecution();
     renderResult();
   });
-  executionWorker.postMessage({
+  worker.postMessage({
     kind: "execute",
     version,
     modules: state.executionModules,
     entryPath: state.entryPath,
     input: currentRunInput(),
   });
+  if (!limited) return;
   executionTimer = setTimeout(() => {
-    if (version !== state.sourceVersion) return;
+    executionTimer = undefined;
+    if (ended && worker === executionWorker) {
+      stopExecution();
+      return;
+    }
+    if (!current()) return;
     state.output = [...state.output, { stream: "note", text: "Execution stopped after 2 seconds." }];
     compileStatus.textContent = `Version ${version} timed out.`;
+    ended = true;
+    // A run past its limit may never end by itself: its worker goes now.
+    stopExecution();
     finishExecution();
     renderResult();
   }, 2_000);
 }
 
 function finishExecution(): void {
-  if (executionTimer !== undefined) clearTimeout(executionTimer);
-  executionTimer = undefined;
-  executionWorker?.terminate();
-  executionWorker = undefined;
   runButton.disabled = state.lastSuccessfulVersion !== state.sourceVersion;
 }
 
@@ -924,8 +941,12 @@ function changeSetting(key: ToggleKey, on: boolean): void {
   settingsState = withSetting(settingsState, key, on);
   writeSettings(settingsState.settings);
   if (key === "inputBox") applyInputBoxSetting();
-  // The formatting options are read when the dev next formats.
-  else if (key !== "collapseExtraSpaces" && key !== "leaveTrailingCommasAsWritten" && key !== "applyWidthLimits") {
+  // The formatting options are read when the dev next formats, the time limit
+  // when the dev next runs.
+  else if (
+    key !== "collapseExtraSpaces" && key !== "leaveTrailingCommasAsWritten" && key !== "applyWidthLimits" &&
+    key !== "noTimeLimit"
+  ) {
     sourceEditor.refreshInlayHints();
   }
 }

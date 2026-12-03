@@ -305,6 +305,13 @@ export interface CompiledProject {
    * for an editor to answer about the groups in it.
    */
   readonly regexGroups?: (pattern: string) => readonly RegexGroup[] | undefined;
+  /**
+   * *(`source-maps.md` §1.)* The map of `javascript`, an emission of `module`
+   * that a host made again itself, as the Playground does to show previews:
+   * `module.sourceMap` maps `module.javascript` only. Its sources are named as
+   * this project names them.
+   */
+  readonly sourceMapOf: (module: CompiledModule, javascript: Emitted.JavaScript) => Emitted.SourceMap;
 }
 
 /**
@@ -995,6 +1002,11 @@ function nestedTooDeeply(
     fundamentalInstances: new Set(),
     fundamentalSeats: new Map(),
     diagnostics: [{ severity: "error", message: NESTED_TOO_DEEPLY, primary }],
+    // A project that emitted no module has no source to name.
+    sourceMapOf: (module) => ({
+      kind: "SourceMap",
+      text: sourceMapText(module.path.slice(module.path.lastIndexOf("/") + 1, -".hex".length) + ".js", [], () => undefined),
+    }),
   };
 }
 
@@ -2294,16 +2306,21 @@ function compileProjectWith(
     if (route !== undefined) return { name: pathUrl(route) };
     return { name: `hex:///${pathUrl(place)}`, content: unit.source.text };
   };
+  const fileOf = (path: string): string => `${path.slice(path.lastIndexOf("/") + 1, -".hex".length)}.js`;
+  const sourceMapAt = (path: string, javascript: Emitted.JavaScript): Emitted.SourceMap => ({
+    kind: "SourceMap",
+    text: sourceMapText(
+      fileOf(path),
+      javascript.stops,
+      mappedSource(joinPath(options.outputDirectory ?? "", path.slice(1, path.lastIndexOf("/") + 1))),
+    ),
+  });
   const modules = recognitionOrdered.flatMap((path): CompiledModule[] => {
     if (!emitted.has(path)) return [];
     const module = compiled.get(path);
     if (module === undefined) return [];
-    const file = `${path.slice(path.lastIndexOf("/") + 1, -".hex".length)}.js`;
-    const directory = joinPath(options.outputDirectory ?? "", path.slice(1, path.lastIndexOf("/") + 1));
-    const sourceMap: Emitted.SourceMap = {
-      kind: "SourceMap",
-      text: sourceMapText(file, module.javascript.stops, mappedSource(directory)),
-    };
+    const file = fileOf(path);
+    const sourceMap = sourceMapAt(path, module.javascript);
     const linked = { ...module.javascript, text: `${module.javascript.text}${sourceMapLink(`${file}.map`)}` };
     // A module the cache froze stays frozen in the copy that carries the link.
     const javascript = Object.isFrozen(module.javascript) ? Object.freeze(linked) : linked;
@@ -2365,6 +2382,7 @@ function compileProjectWith(
       : undefined,
     fundamentalInstances,
     fundamentalSeats,
+    sourceMapOf: (module, javascript) => sourceMapAt(module.path, javascript),
     diagnostics: finalDiagnostics,
     ...(regexBuilder === undefined ? {} : { regexGroups: (pattern: string) => regexBuilder.groups(pattern) }),
   };

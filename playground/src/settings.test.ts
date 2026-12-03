@@ -27,6 +27,7 @@ const none: PlaygroundSettings = {
   colourHints: false,
   regexGroupHints: false,
   inputBox: false,
+  noTimeLimit: false,
   maximumLineLength: undefined,
   collapseExtraSpaces: false,
   leaveTrailingCommasAsWritten: false,
@@ -72,6 +73,7 @@ describe("the playground's settings", () => {
       "Inlay hints: Colours",
       "Inlay hints: Regex group numbers",
       "Running: Input box",
+      "Running: No time limit",
       "Formatting: Maximum line length",
       "Formatting: Collapse extra spaces",
       "Formatting: Leave trailing commas as written",
@@ -100,7 +102,7 @@ describe("the playground's settings", () => {
       applyWidthLimits: "format.applyWidthLimits",
     } as const;
     for (const row of settingRows) {
-      if (row.key === "inputBox") continue;
+      if (row.key === "inputBox" || row.key === "noTimeLimit") continue;
       expect(row.description).toBe(properties[`hexagon.${extensionName[row.key]}`]?.markdownDescription);
     }
   });
