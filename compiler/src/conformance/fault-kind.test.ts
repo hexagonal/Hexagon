@@ -545,11 +545,13 @@ describe("the runtime kind is the name's ending (§7.1, §7.6)", () => {
     expect(Object.keys(error).sort()).toEqual(["$hex", "index", "name", "size"]);
   });
 
-  test("`Prelude`'s emitted module builds `AssumptionFault` alone, with no unused helper", () => {
+  test("`Prelude`'s emitted module builds `AssumptionFault` alone, and the helper only for `AssertionFault`", () => {
     const prelude = compileMain(main("export let e: Exn = AssumptionFault(Map.KeyFault)")).modules
       .find(({ name }) => name === "Hex.Prelude")!;
     expect(prelude.javascript.text).toContain("{ cause: cause }");
-    expect(prelude.javascript.text).not.toContain("__exception");
+    // The helper's declaration and its one call, `AssertionFault`'s (Exceptions §8.7).
+    expect(prelude.javascript.text.match(/__exception\(/gu)).toHaveLength(2);
+    expect(prelude.javascript.text).toContain("__exception(\"AssertionFault\", message, { message })");
   });
 
   test("an exported fault ships `.is`, and `isHexError` answers for it", async () => {

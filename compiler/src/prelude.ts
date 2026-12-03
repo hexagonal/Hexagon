@@ -77,8 +77,9 @@ export interface PreludeModule {
  *   only spelling the old seat offered, does not exist.
  * - `Prelude.hex` follows it, and holds the language forms' companions:
  *   `ignore`, the one prelude function in the bare set (Modules §5.5), which
- *   the discard rule names, and `AssumptionFault`, which `assume` throws
- *   (Exceptions §8.3). It declares no other throwable.
+ *   the discard rule names, `AssumptionFault`, which `assume` throws
+ *   (Exceptions §8.3), and `AssertionFault`, which `assert` throws (§8.7). It
+ *   declares no other throwable.
  * - `Integral.hex` follows both of its bases, `Num` and `Ord`.
  * - `Sign.hex` declares the sign union before `Real.hex`, whose member returns
  *   it. `Real.hex` also follows `Ord` and `Num`, its bases. Like the other

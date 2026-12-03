@@ -98,7 +98,7 @@ const continuationKinds = new Set<string>([
 const openers = new Set<string>(["LeftParen", "LeftBracket", "LeftBrace"]);
 const closers = new Set<string>(["RightParen", "RightBracket", "RightBrace"]);
 const clauses = new Set<string>(["Else", "Catch", "Finally"]);
-const controls = new Set<string>(["If", "For", "While", "Match", "Try", "Attempt", "Assume"]);
+const controls = new Set<string>(["If", "For", "While", "Match", "Try", "Attempt", "Assume", "Assert"]);
 
 export function write(reading: Scan, options: Options): Outcome {
   return new Writer(reading, options).write();
@@ -450,7 +450,7 @@ class Writer {
       const kind = this.#tokens[index]!.kind;
       const next = this.#tokens[index + 1]?.kind;
       if (index < to && (next === "Comma" || next === "RightBrace")) continue;
-      if ((kind === "Attempt" || kind === "Assume") && index !== to) continue;
+      if ((kind === "Attempt" || kind === "Assume" || kind === "Assert") && index !== to) continue;
       if (controls.has(kind)) return index;
     }
     return undefined;

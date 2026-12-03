@@ -9,3 +9,8 @@ export let ignore(value: a): Unit = ()
     `Error.cause`, so an uncaught `AssumptionFault` prints the cause's message
     and a debugger shows the chain. -}
 export fault AssumptionFault(cause: Exn)
+
+{-- Thrown by `assert` when its condition is false. `message` is the
+    condition's text and where the `assert` stands, such as
+    `balance >= 0, at src/Bank/Accounts.hex:12:5`. -}
+export fault AssertionFault(message: String)

@@ -205,7 +205,12 @@ async function loadProgram(program: Program, roots: readonly string[]): Promise<
   const files = await Promise.all(program.files.map(load));
   const packages: ProjectPackage[] = [];
   for (const dependency of program.packages) {
-    packages.push({ record: dependency.record, files: await Promise.all(dependency.files.map(load)) });
+    packages.push({
+      record: dependency.record,
+      files: await Promise.all(dependency.files.map(load)),
+      // An assertion's report names its file from here (Exceptions §8.7).
+      directory: normalizePath(dependency.directory),
+    });
   }
   const rootIds = roots.map((path) => idsByRealPath.get(path)).filter((id): id is Source.FileId => id !== undefined);
   if (rootIds.length !== roots.length) {
@@ -218,6 +223,8 @@ function optionsOf(program: Program, packages: readonly ProjectPackage[]): Proje
   return {
     dependencies: program.manifest.dependencies,
     installed: program.installed,
+    // An assertion's report names its file from here (Exceptions §8.7).
+    directory: normalizePath(program.directory),
     ...(program.manifest.name === undefined ? {} : { packageName: program.manifest.name }),
     ...(packages.length === 0 ? {} : { packages }),
   };

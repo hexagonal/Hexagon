@@ -958,6 +958,7 @@ export type Expr =
   | MatchExpr
   | TryExpr
   | BodyFormExpr
+  | AssertExpr
   | CallExpr
   | PatternConstructionExpr
   | AccessExpr
@@ -1227,6 +1228,25 @@ export interface BodyFormExpr {
   readonly kind: "Attempt" | "Assume";
   readonly body: Expr;
   /** The keyword itself. */
+  readonly keyword: Source.Span;
+  readonly span: Source.Span;
+}
+
+/**
+ * `assert condition` (Exceptions §8.7): the body form that checks a condition
+ * and throws the prelude's `AssertionFault` where it does not hold. A keyword
+ * followed by its condition, on its line or in a block, eating to the right.
+ */
+export interface AssertExpr {
+  readonly kind: "Assert";
+  readonly condition: Expr;
+  /**
+   * The condition's text on one line (§8.7's report): its tokens as written,
+   * one space where anything stands between two, and `; ` where a line break
+   * ends an item of a block.
+   */
+  readonly text: string;
+  /** The keyword itself, whose place the report names. */
   readonly keyword: Source.Span;
   readonly span: Source.Span;
 }

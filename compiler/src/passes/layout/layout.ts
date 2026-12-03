@@ -349,9 +349,12 @@ function expectsBlock(
     if (scan.closedAt === lastIndex) return true;
     if (pending === "Match" && level.length === 1 && scan.depth === 0) return true;
   }
-  // A bare `try`, `attempt` or `assume` opens its body block (Lexer & Layout
-  // §2.1's rows); with a body on its line it opens nothing.
-  if ((last.kind === "Try" || last.kind === "Attempt" || last.kind === "Assume") && !named) {
+  // A bare `try`, `attempt`, `assume` or `assert` opens its body block (Lexer
+  // & Layout §2.1's rows); with a body on its line it opens nothing. An
+  // `assert` that is a pipe stage opens none: it is the parser's one report,
+  // whose fixit writes the word before the pipe (Exceptions §9).
+  if (last.kind === "Assert" && level[lastIndex - 1]?.kind === "Pipe") return false;
+  if ((last.kind === "Try" || last.kind === "Attempt" || last.kind === "Assume" || last.kind === "Assert") && !named) {
     return true;
   }
   // The declaration heads below stand at the head of the item, outside every

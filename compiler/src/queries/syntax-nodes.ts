@@ -597,6 +597,8 @@ function expression(written: Parsed.Expr): SyntaxNode {
     case "Attempt":
     case "Assume":
       return own([expression(written.body)]);
+    case "Assert":
+      return own([expression(written.condition)]);
     case "Call":
       return own([expression(written.callee), ...written.arguments.map(expression)]);
     case "PatternConstruction":

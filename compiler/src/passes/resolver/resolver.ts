@@ -765,7 +765,9 @@ export interface ResolveOptions {
    * are spelled **with the call's own arguments** (§5.5 — "the message invents
    * no identifier the program does not contain"). Nothing else reads it, and a
    * caller that omits it gets the non-call form of that message, which names
-   * qualified spellings alone and is always well-formed.
+   * qualified spellings alone and is always well-formed. The `assert(c,
+   * message)` refusal reads it too, for its rewrite, which a caller that omits
+   * it goes without (Exceptions §8.7).
    */
   readonly text?: string;
   /**
@@ -801,6 +803,14 @@ export interface ResolveOptions {
    * the same answer in both: nothing to elide.
    */
   readonly packageName?: string;
+  /**
+   * Where an assertion's report says this module's file is (Exceptions §8.7):
+   * its path from its package's directory, under its package's name where the
+   * package is not the project, or the name a host gives a source with no
+   * file. Settled by the caller, as `path` is. Absent for a pass-level harness,
+   * whose reports name the file's own path.
+   */
+  readonly place?: string;
 }
 
 export function resolve(
@@ -1464,6 +1474,8 @@ class Resolver {
   readonly #companionPrimitive: Resolved.PrimitiveName | undefined;
   /** This module's own path; see `ResolveOptions.path`. */
   readonly #path: string | undefined;
+  /** `ResolveOptions.place`. */
+  readonly #place: string | undefined;
   /** This module's brand identity; see `ResolveOptions.identity`. */
   readonly #identity: string;
   /**
@@ -1771,6 +1783,7 @@ class Resolver {
     this.#declaresCoreConstraints = options.declaresCoreConstraints ?? false;
     this.#companionPrimitive = options.companionPrimitive;
     this.#path = options.path;
+    this.#place = options.place;
     this.#identity = options.identity ?? "";
     this.#text = options.text;
     this.#packageName = options.packageName;
@@ -4640,6 +4653,8 @@ class Resolver {
       case "Attempt":
       case "Assume":
         return this.#resolveBodyForm(expression, scope);
+      case "Assert":
+        return this.#resolveAssert(expression, scope);
       case "If":
         return {
           kind: "If" as const,
@@ -6356,6 +6371,77 @@ class Resolver {
       }],
       form: attempt ? "attempt" : "assume",
       keyword,
+    };
+  }
+
+  /**
+   * Exceptions §8.7: `assert c` is `if c then () else throw(AssertionFault(report))`,
+   * the fault the prelude's whatever this module calls it, and the report the
+   * condition's text, `, at `, and the keyword's place, counted from 1. The
+   * words the form adds span nothing a hover or a rename can land on.
+   *
+   * A condition that is wholly a tuple, `assert(c, message)`, is refused at
+   * the tuple in place of the type mismatch it would meet, with the rewrite
+   * that keeps its first element.
+   */
+  #resolveAssert(expression: Parsed.AssertExpr, scope: Scope): Resolved.Expr {
+    const keyword = expression.keyword;
+    const unwritten = { ...keyword, end: keyword.start };
+    // The whole condition: through parentheses, and a block that holds it alone.
+    let written = expression.condition;
+    for (;;) {
+      if (written.kind === "Group") written = written.expression;
+      else if (written.kind === "Block" && written.items.length === 1 && written.items[0]!.kind === "ExprItem") {
+        written = written.items[0]!.expression;
+      } else break;
+    }
+    if (written.kind !== "Tuple") written = expression.condition;
+    let condition: Resolved.Expr;
+    if (written.kind === "Tuple" && written.elements.length > 1) {
+      const kept = this.#text?.slice(written.elements[0]!.span.start.offset, written.elements[0]!.span.end.offset);
+      this.#diagnostics.add({
+        severity: "error",
+        message: "`assert` takes a condition and no message; a failure shows the condition's text and place",
+        primary: written.span,
+        ...(kept === undefined ? {} : {
+          fixes: [{
+            message: `keep the condition: \`assert ${kept}\``,
+            edits: [{ span: { ...expression.condition.span, start: keyword.end }, replacement: ` ${kept}` }],
+          }],
+        }),
+      });
+      // The elements are still resolved, so the names in them are read.
+      for (const element of written.elements) this.#resolveExpr(element, scope);
+      condition = { kind: "ErrorExpr", span: written.span };
+    } else {
+      condition = this.#resolveExpr(written, scope);
+    }
+    const symbol = this.#preludeScope.lookupLocal("AssertionFault") ?? scope.lookup("AssertionFault");
+    if (symbol !== undefined && this.#preludeTerms.has(symbol)) this.#usedPreludeSymbols.add(symbol);
+    const fault: Resolved.Expr = symbol === undefined
+      ? { kind: "ErrorExpr", span: unwritten }
+      : { kind: "Name", symbol, text: "AssertionFault", span: unwritten };
+    const { line, column } = keyword.start;
+    const report = `${expression.text}, at ${this.#place ?? this.#path ?? ""}:${line + 1}:${column + 1}`;
+    // The branches the form adds stand for the whole form, so a type the
+    // form's `Unit` does not fit is reported there.
+    const whole = expression.span;
+    return {
+      kind: "If",
+      condition,
+      consequence: { kind: "Unit", span: whole },
+      alternative: {
+        kind: "Throw",
+        exception: {
+          kind: "Call",
+          callee: fault,
+          arguments: [{ kind: "String", parts: [{ kind: "Text", value: report, span: unwritten }], span: unwritten }],
+          span: whole,
+        },
+        callee: unwritten,
+        span: whole,
+      },
+      span: whole,
     };
   }
 
