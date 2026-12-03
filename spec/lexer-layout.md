@@ -1,6 +1,6 @@
 # Hexagon Spec: Lexer & Layout
 
-**Status:** Decided (July 2026); compiler pass implemented. Revised 2026-11-13 (#1538): §1 and §4 say that `{-` opens a comment, not a brace. Amended 2026-11-14 (#1542): §2.3 keeps `//` out of the continuation tokens, and §2.1's declared-pattern example is `clock`. Amended 2026-11-16 (#1573): a head that holds an expression ends with its closing word, `then`, `do` or `with`, and deeper lines and open brackets carry it on until that word (§1, §2.1, §2.2, §2.4, §5, §6); a `then` at its item's column continues the item, as `else` and `catch` do (§2). Amended 2026-11-16 (#1590): a line ending in an assignment's `:=` opens a block, as a line ending in a binding's `=` does (§2.1, §6). Amended 2026-11-16 (#1594): every list in brackets may end with a comma after its last item (§5, §6, §7). This document owns layout, blocks, `;`, the trailing comma, and
+**Status:** Decided (July 2026); compiler pass implemented. Revised 2026-11-13 (#1538): §1 and §4 say that `{-` opens a comment, not a brace. Amended 2026-11-14 (#1542): §2.3 keeps `//` out of the continuation tokens, and §2.1's declared-pattern example is `clock`. Amended 2026-11-16 (#1573): a head that holds an expression ends with its closing word, `then`, `do` or `with`, and deeper lines and open brackets carry it on until that word (§1, §2.1, §2.2, §2.4, §5, §6); a `then` at its item's column continues the item, as `else` and `catch` do (§2). Amended 2026-11-16 (#1590): a line ending in an assignment's `:=` opens a block, as a line ending in a binding's `=` does (§2.1, §6). Amended 2026-11-16 (#1594): every list in brackets may end with a comma after its last item (§5, §6, §7). Amended 2026-12-03 (#1666): a bare `assert` opens its body block, as a bare `assume` does (§2.1, §2.4). This document owns layout, blocks, `;`, the trailing comma, and
 brace disambiguation. The companion [Physical Lexer](lexer.md) specification owns
 the complete physical token and keyword inventory, source coordinates, literals,
 whitespace, comments-as-trivia, and lexical diagnostics.
@@ -64,7 +64,7 @@ refuses it before a `fun` block head (Functions §7.3; layout stays agnostic).
 | `for` or `while` head ending in its mandatory `do` (§2.4) | Loop body |
 | `match` head ending in its mandatory `with` (§2.4), or the bare `match` that is the match function, whose head holds nothing (Pattern Matching §6.7) | Arm block |
 | Bare `try` | Try body |
-| Bare `attempt` or `assume` (Exceptions §8.2, §8.3) | Body block |
+| Bare `attempt`, `assume` or `assert` (Exceptions §8.2, §8.3, §8.7) | Body block |
 | `else` or `catch` with no same-line body | Clause body / arm block |
 | `constraint ... =` or `honor ... =` | Member block |
 | A `fun` head ending its logical item — the keyword alone, or with its binder list (`fun<a: Eq>`), no member on the line (Functions §7.3) | `fun` member block |
@@ -261,8 +261,9 @@ head that holds an expression ends with a **closing word**:
 | `for` | the pattern, `in` and the source (Loops §2.1) | `do` |
 | `match` | the scrutinee (Pattern Matching §6.1) | `with` |
 
-A head that holds nothing needs none: a bare `try`, `attempt` or `assume`, `else`,
-`catch`, and the bare `match` that is the match function (Pattern Matching §6.7).
+A head that holds nothing needs none: a bare `try`, `attempt`, `assume` or
+`assert`, `else`, `catch`, and the bare `match` that is the match function
+(Pattern Matching §6.7).
 An `else if` is an `else` followed by an ordinary conditional, whose head ends
 with its own `then`.
 
