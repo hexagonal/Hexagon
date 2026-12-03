@@ -83,6 +83,22 @@ function may catch. `Int.div` divides or throws `DivideByZeroFault` and is pure 
 way. Purity promises that a call cannot touch the world; it has never promised that
 the call must succeed.
 
+The keyword `assert` states a condition that must hold, and throws where it does not.
+`assert` is followed by a `Bool` condition, on the same line or in an indented
+block, and where the condition is false it throws `AssertionFault`. The name ends in
+`Fault` because this is a fault, like `DivideByZeroFault`: a broken assumption rather
+than a failure a caller should plan for. There is no message to write, because the
+fault's message is the condition's own text and the place of the word `assert`, so a failure reads
+`AssertionFault: amount <= balance, at src/Bank/Accounts.hex:12:5`. An assertion runs in
+every build, catches nothing that its condition throws, and leaves the function's marks
+as they were:
+
+```hexagon
+let withdraw(balance: Int, amount: Int): Int =
+    assert amount <= balance
+    balance - amount
+```
+
 The stack trace is captured when the exception value is constructed, as it is for
 JavaScript `Error`. Constructing beside the `throw` therefore records the useful throw
 site. If an exception is constructed and stored for later, its stack points to that
@@ -419,6 +435,8 @@ declaration.
 - constructing an exception and throwing it are separate operations;
 - throwing is not an effect: a pure function may throw, and a pure function may catch;
 - `throw` never returns and can occupy any expected result position;
+- `assert` checks a `Bool` condition in every build and throws `AssertionFault`, whose
+  message is the condition's text and place;
 - `try`/`catch` is an expression using the established pattern language, and a catch
   arm may name its constructor through a module;
 - a line-initial `match` may take a `catch` clause of its own, guarding the scrutinee's
