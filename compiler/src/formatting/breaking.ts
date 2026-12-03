@@ -707,7 +707,7 @@ function elseIf(tokens: readonly Lexed.Token[], value: readonly number[]): reado
   return tokens[first]!.kind === "Else" && tokens[second]!.kind === "If" ? value.slice(1) : value;
 }
 
-const eatsRight = new Set(["If", "Match", "Attempt", "Assume", "Try", "FatArrow"]);
+const eatsRight = new Set(["If", "Match", "Attempt", "Assume", "Assert", "Try", "FatArrow"]);
 
 /**
  * The tokens an operator chain reaches: up to a form that eats to the right

@@ -27,6 +27,7 @@ const MAX_SAFE_INTEGER_DECIMAL = 9_007_199_254_740_991n;
 // hold. The table answers for the words written below and for nothing else.
 const keywords: ReadonlyMap<string, Lexed.KeywordKind> = new Map([
   ["and", "And"],
+  ["assert", "Assert"],
   ["assume", "Assume"],
   ["attempt", "Attempt"],
   ["bnot", "Bnot"],

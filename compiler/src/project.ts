@@ -362,6 +362,14 @@ export interface ProjectOptions {
    * own sources.
    */
   readonly trustedStandardLibraryModules?: ReadonlySet<string>;
+  /**
+   * The project's directory, the one its manifest stands in or the one the host
+   * compiles as the project (Packages §2.2, §2.5), spelled as the files' paths
+   * are. An assertion's report names its file's path from here (Exceptions
+   * §8.7). Absent where a host supplies sources with no files, whose paths are
+   * then the names the reports give them.
+   */
+  readonly directory?: string;
 }
 
 /**
@@ -381,6 +389,8 @@ export const STANDARD_LIBRARY_MODULE_NAMES: readonly string[] = Object.freeze([
 export interface ProjectPackage {
   readonly record: ProgramPackage;
   readonly files: readonly Source.File[];
+  /** The package's directory, as `ProjectOptions.directory` is the project's. */
+  readonly directory?: string;
 }
 
 /** One module of the program, as `compileProject` addresses it. */
@@ -989,6 +999,30 @@ function compileProjectWith(
     record,
     files: given.map(normalize),
   }));
+  const directories = new Map<string | undefined, string | undefined>([
+    ...(options.packages ?? []).map(({ record, directory }) => [record.name, directory] as const),
+    [options.packageName, options.directory],
+  ]);
+  /**
+   * Where an assertion's report says a module's file is (Exceptions §8.7): its
+   * path from its package's directory, never from the machine's own, under its
+   * package's name where that package is not the project — the standard
+   * library's under `Hex/`, as its emitted modules are laid out (Packages §6).
+   */
+  const placeOf = (unit: Unit): string => {
+    if (unit.injected !== undefined) {
+      return `${STANDARD_LIBRARY}/${unit.declaredName.replaceAll(".", "/")}.hex`;
+    }
+    const directory = directories.get(unit.packageName);
+    const path = unit.source.path;
+    const within = directory === undefined
+      ? undefined
+      : directory.endsWith("/") ? directory : `${directory}/`;
+    const relative = within !== undefined && path.startsWith(within)
+      ? path.slice(within.length)
+      : path.replace(/^\/+/u, "");
+    return unit.packageName === options.packageName ? relative : `${unit.packageName}/${relative}`;
+  };
   const requestedRootIds = options.roots === undefined
     ? undefined
     : [...new Set(options.roots.map(Number))];
@@ -1683,9 +1717,10 @@ function compileProjectWith(
       // read it, and they must: §3.3 refuses a package qualifying its own
       // module, so a line offered inside `Acme` names `Lib`, never `Acme.Lib`.
       ...(unit.packageName === undefined ? {} : { packageName: unit.packageName }),
-      // Modules §5.5's refusal quotes the program back to itself; nothing else
-      // reads the text.
+      // Modules §5.5's refusal and the `assert(c, message)` rewrite (Exceptions
+      // §8.7) quote the program back to itself; nothing else reads the text.
       text: source.text,
+      place: placeOf(unit),
       imports,
       patternHomes,
       // Modules §5.1 rule 1's repair clause; see `importRepairFor`.

@@ -11,6 +11,7 @@ import type * as Source from "../../support/source.js";
 
 export const keywordKinds = [
   "And",
+  "Assert",
   "Assume",
   "Attempt",
   "Bnot",

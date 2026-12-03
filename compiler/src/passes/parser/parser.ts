@@ -505,8 +505,73 @@ const opensNesting = new Set<TokenKind>(["LeftParen", "LeftBracket", "LeftBrace"
 
 /** The tokens an expression can begin with, which a body form's body must (Exceptions §8.2). */
 const bodyStarts = new Set<TokenKind>([
-  ...operandStarts, "LeftBracket", "Minus", "If", "While", "For", "Match", "Try", "Attempt", "Assume",
+  ...operandStarts, "LeftBracket", "Minus", "If", "While", "For", "Match", "Try", "Attempt", "Assume", "Assert",
 ]);
+
+/** Exceptions §9's row for an `assert` with no condition, or named as a value. */
+const ASSERT_WITHOUT_CONDITION =
+  "`assert` is followed by the condition it checks, on the same line or in an indented block";
+
+/** A line break written in a token's text, as the escape that writes it (Lexer §6.2). */
+function oneLine(written: string): string {
+  return written.replace(/\r\n|\r|\n/gu, "\\n");
+}
+
+/**
+ * Exceptions §8.7's text of an `assert` condition: its tokens as written, those
+ * that touch still touching, one space wherever spaces, a line break or a
+ * comment stand between two, and `; ` where a line break ends an item of a
+ * block. Code in a string's holes is read the same way, and the string's own
+ * text is kept, a line break in it written `\n`.
+ */
+function conditionText(text: string, tokens: readonly LaidOut.Token[]): string {
+  let written = "";
+  let previous: Source.Span | undefined;
+  let itemEnded = false;
+  for (const token of tokens) {
+    if (token.kind === "VSep") {
+      itemEnded = previous !== undefined;
+      continue;
+    }
+    if (isVirtual(token) || token.kind === "Eof") continue;
+    if (previous !== undefined) {
+      written += itemEnded ? "; " : previous.end.offset === token.span.start.offset ? "" : " ";
+    }
+    written += tokenText(text, token);
+    previous = token.span;
+    itemEnded = false;
+  }
+  return written;
+}
+
+/** One token's text for `conditionText`, a string's holes read as code. */
+function tokenText(text: string, token: LaidOut.Token | Lexed.Token): string {
+  if (token.kind !== "String") return oneLine(text.slice(token.span.start.offset, token.span.end.offset));
+  let written = "";
+  let from = token.span.start.offset;
+  for (const part of token.parts) {
+    if (part.kind !== "Interpolation" || part.tokens.length === 0) continue;
+    const inner = part.tokens.filter((each) => each.kind !== "Eof");
+    if (inner.length === 0) continue;
+    // `${` and the hole's first token, and its last token and `}`, with
+    // whatever stood between them made one space.
+    written += oneLine(text.slice(from, inner[0]!.span.start.offset)).replace(/\s+$/u, " ");
+    let previous: Source.Span | undefined;
+    for (const each of inner) {
+      if (previous !== undefined) written += previous.end.offset === each.span.start.offset ? "" : " ";
+      written += tokenText(text, each);
+      previous = each.span;
+    }
+    from = previous!.end.offset;
+    const rest = text.slice(from, part.span.end.offset);
+    const close = rest.lastIndexOf("}");
+    if (close >= 0) {
+      written += rest.slice(0, close).length > 0 ? " " : "";
+      from += close;
+    }
+  }
+  return written + oneLine(text.slice(from, token.span.end.offset));
+}
 
 /** Lexer §8.1: `?` is the reading, and no type. */
 const questionInType = "`?` reads a call's failure and is no type; an optional value's type is `Option(a)`";
@@ -6591,13 +6656,14 @@ class Parser {
       const pipeStage = operation.operator === "Pipe";
       // A line ending in `:=` opens a block, as a binding's `=` does, and the
       // value assigned is that block (Lexer & Layout §2.1; Operators §12).
-      let right: Parsed.Expr = operation.assignment === true && this.#at("VOpen")
+      let right: Parsed.Expr = (pipeStage ? this.#assertStage(left, token) : undefined) ??
+        (operation.assignment === true && this.#at("VOpen")
         ? this.#parseBlock()
         : this.#parseExpression(
           operation.rightBindingPower,
           effectiveStops,
           pipeStage,
-        );
+        ));
       // A stage is a call-in-waiting (the rewrite supplies its arguments), so
       // an unfinished dot there is one a call attaches to, as in the loop above.
       if (pipeStage && right.kind === "Access" && right.unfinished === true) {
@@ -6786,6 +6852,9 @@ class Parser {
     }
     if (this.#at("Attempt") || this.#at("Assume")) {
       return this.#parseBodyForm(stops);
+    }
+    if (this.#at("Assert")) {
+      return this.#parseAssert(stops);
     }
 
     return this.#parsePrimary(stops);
@@ -8538,6 +8607,53 @@ class Parser {
   }
 
   /**
+   * Exceptions §8.7: `assert` and the condition it checks, on its line or in
+   * an indented block, eating to the right (Operators §3.2). The condition's
+   * text is read here, where the tokens are, for the report the form writes.
+   * With no condition it is the one parse error, and recovers as an error node.
+   */
+  #parseAssert(stops: ReadonlySet<TokenKind>): Parsed.Expr {
+    const keyword = this.#advance();
+    if (!this.#at("VOpen") && !bodyStarts.has(this.#current().kind)) {
+      this.#errorAt(keyword.span, ASSERT_WITHOUT_CONDITION);
+      return { kind: "ErrorExpr", span: keyword.span };
+    }
+    const first = this.#index;
+    const condition = this.#parseBodyExpression(stops);
+    return {
+      kind: "Assert",
+      condition,
+      text: conditionText(this.#text, this.#tokens.slice(first, this.#index)),
+      keyword: keyword.span,
+      span: spanFrom(keyword.span, condition.span),
+    };
+  }
+
+  /**
+   * `… |> assert`, a pipe stage that is the form (Exceptions §8.9's row): the
+   * no-condition error, with the fixit that writes the word before the pipe it
+   * ends, `xs |> isSorted |> assert` becoming `assert xs |> isSorted`. Answers
+   * the stage, an error node, where the stage is that word alone.
+   */
+  #assertStage(left: Parsed.Expr, pipe: LaidOut.Token): Parsed.Expr | undefined {
+    if (!this.#at("Assert")) return undefined;
+    const after = this.#tokens[this.#index + 1];
+    if (after === undefined || after.kind === "VOpen" || bodyStarts.has(after.kind)) return undefined;
+    const keyword = this.#advance();
+    const written = this.#text.slice(left.span.start.offset, pipe.span.start.offset).trimEnd();
+    this.#diagnostics.add({
+      severity: "error",
+      message: ASSERT_WITHOUT_CONDITION,
+      primary: keyword.span,
+      fixes: [{
+        message: `write \`assert\` before the pipe: \`assert ${written}\``,
+        edits: [{ span: spanFrom(left.span, keyword.span), replacement: `assert ${written}` }],
+      }],
+    });
+    return { kind: "ErrorExpr", span: keyword.span };
+  }
+
+  /**
    * Whether the current token, `^` or `~`, stands where an operator would
    * (Lexer §8.3): before an operand (`x^2`, `a ^ b`), or with space on both
    * sides. A mark glued to its callee before an argument list or at a `|>`
@@ -9507,7 +9623,7 @@ function isKeyword(kind: TokenKind): kind is Lexed.KeywordKind {
     "And", "Catch", "Constraint", "Derive", "Do", "Else", "Exception", "Export",
     "Extern", "False", "Finally", "For", "Fun", "Honor", "Iff", "If",
     "Implies", "Import", "In", "Let", "Match", "Not", "Or", "Record",
-    "Then", "True", "Try", "Type", "Var", "While", "Attempt", "Assume",
+    "Then", "True", "Try", "Type", "Var", "While", "Attempt", "Assume", "Assert",
   ].includes(kind);
 }
 

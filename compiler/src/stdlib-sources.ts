@@ -3212,7 +3212,12 @@ export const STDLIB_SOURCES: Readonly<Record<string, string>> = {
     + "    exception, or the raw value JavaScript threw — and it is JavaScript's own\n"
     + "    `Error.cause`, so an uncaught `AssumptionFault` prints the cause's message\n"
     + "    and a debugger shows the chain. -}\n"
-    + "export fault AssumptionFault(cause: Exn)\n",
+    + "export fault AssumptionFault(cause: Exn)\n"
+    + "\n"
+    + "{-- Thrown by `assert` when its condition is false. `message` is the\n"
+    + "    condition's text and where the `assert` stands, such as\n"
+    + "    `balance >= 0, at src/Bank/Accounts.hex:12:5`. -}\n"
+    + "export fault AssertionFault(message: String)\n",
   "Process":
     "module Process\n"
     + "\n"

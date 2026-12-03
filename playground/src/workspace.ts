@@ -34,9 +34,11 @@
  *
  * A convenience of the host's and no part of the program: a module's identity is
  * the name its header declares, and the compiler reads no path (Modules §1,
- * §2.1). The one place the spelling is load-bearing is the repair for a buffer
+ * §2.1). One place the spelling is load-bearing is the repair for a buffer
  * that declares no module at all, whose fixit derives a name from the basename —
  * `main.hex` gives "write `module Main`", which is the name the examples use.
+ * It is also the name an assertion's report gives the buffer, `main.hex:3:5`
+ * (Exceptions §8.7).
  */
 export const bufferPath = "/main.hex";
 

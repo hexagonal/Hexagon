@@ -207,6 +207,9 @@ function shape(value: unknown): unknown {
     if (key === "fileId" || key === "span") continue;
     // A doc block's `target` is the documented declaration's offset.
     if (key === "target" && typeof record[key] === "number") continue;
+    // An assertion's text is read off its tokens' spacing (Exceptions §8.7),
+    // which is what formatting changes; its tokens are compared all the same.
+    if (key === "text" && record["kind"] === "Assert") continue;
     out[key] = shape(record[key]);
   }
   return out;

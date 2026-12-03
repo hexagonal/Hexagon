@@ -2857,6 +2857,7 @@ function sameOptions(left: SessionOptions, right: SessionOptions): boolean {
       installed,
       packages,
       trustedStandardLibraryModules,
+      directory,
       ...rest
     }: SessionOptions,
   ): readonly string[] => {
@@ -2864,6 +2865,8 @@ function sameOptions(left: SessionOptions, right: SessionOptions): boolean {
     void exhaustive;
     return [
       `name:${packageName ?? ""}`,
+      // An assertion's report names its file from here (Exceptions §8.7).
+      `directory:${directory ?? ""}`,
       ...[...(dependencies ?? [])].sort().map((name) => `dependency:${name}`),
       // A set, like `dependencies`: what a lookup answers with has no order.
       ...[...(installed ?? [])].sort().map((name) => `installed:${name}`),
