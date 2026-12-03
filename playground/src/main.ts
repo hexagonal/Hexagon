@@ -477,9 +477,11 @@ function runCurrentProgram(): void {
     type: "module",
   });
   executionWorker = worker;
-  // Whether this run has ended. Its worker is kept until the next run or edit,
-  // so the browser's developer tools go on listing its `.hex` sources and a
-  // breakpoint can be set for the next run; whatever it posts now is dropped.
+  // Whether this run has ended. Its worker is kept, so the browser's developer
+  // tools go on listing its `.hex` sources and a breakpoint can be set for the
+  // next run; whatever it posts now is dropped. It is kept until the next run
+  // or edit, and, under the limit, no longer than the limit: work the program
+  // left scheduled may never end.
   let ended = false;
   const current = (): boolean => !ended && worker === executionWorker && version === state.sourceVersion;
   worker.addEventListener("message", (event: MessageEvent<ExecutionEvent>) => {
@@ -524,6 +526,11 @@ function runCurrentProgram(): void {
   });
   if (!limited) return;
   executionTimer = setTimeout(() => {
+    executionTimer = undefined;
+    if (ended && worker === executionWorker) {
+      stopExecution();
+      return;
+    }
     if (!current()) return;
     state.output = [...state.output, { stream: "note", text: "Execution stopped after 2 seconds." }];
     compileStatus.textContent = `Version ${version} timed out.`;
@@ -536,8 +543,6 @@ function runCurrentProgram(): void {
 }
 
 function finishExecution(): void {
-  if (executionTimer !== undefined) clearTimeout(executionTimer);
-  executionTimer = undefined;
   runButton.disabled = state.lastSuccessfulVersion !== state.sourceVersion;
 }
 

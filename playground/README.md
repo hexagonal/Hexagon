@@ -230,9 +230,11 @@ Editing compiles automatically after a short debounce. It never runs the program
 
 Execution occurs outside the compiler worker. Every Run creates a fresh execution
 worker. A run ends when it completes or fails, or at the two-second timeout, without
-losing compiler state or editor contents. The timeout ends its worker; a run that
-ends by itself keeps its worker, and drops whatever it posts afterwards, until the
-next Run or edit, so the browser's developer tools go on listing the run's sources.
+losing compiler state or editor contents. A run that ends by itself keeps its
+worker, and drops whatever it posts afterwards, so the browser's developer tools go
+on listing the run's sources. The worker goes at the next Run or edit, and at the
+two-second mark too unless No time limit is on, since work a program leaves
+scheduled may never end. The timeout ends its worker at once.
 
 Each module the worker runs carries its source map inline, as a `data:` URL
 (`spec/source-maps.md` §3), so those developer tools show the `.hex` text and stop
