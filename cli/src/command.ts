@@ -16,7 +16,7 @@ import {
 import { artifactsOf, emittedRootPaths } from "./artifacts.js";
 import { HELP, parseArguments, UsageError, VERSION } from "./arguments.js";
 import { renderDiagnostic, renderSeatedProblem } from "./diagnostics.js";
-import { OutputError, writeOutput } from "./output.js";
+import { canonicalProspectiveOutputPath, OutputError, writeOutput } from "./output.js";
 
 interface CommandContext {
   readonly cwd: string;
@@ -78,9 +78,19 @@ export async function runCommand(
     }
 
     const loaded = await loadProgram(program, roots);
+    const outputDirectory = invocation.kind !== "build"
+      ? undefined
+      : invocation.outputDirectory === undefined
+      ? resolve(program.directory, "dist")
+      : resolve(context.cwd, invocation.outputDirectory);
     const compiled = compileProject(loaded.files, {
       ...optionsOf(program, loaded.packages),
       roots: loaded.rootIds,
+      // A source map names a project file by its path from the map's own
+      // directory (Source Maps §1), counted in the spelling the sources have.
+      ...(outputDirectory === undefined
+        ? {}
+        : { outputDirectory: normalizePath(await mapDirectoryOf(outputDirectory)) }),
     });
     for (const diagnostic of compiled.diagnostics) {
       context.stderr(`${renderDiagnostic(diagnostic, loaded.sources)}\n`);
@@ -91,11 +101,8 @@ export async function runCommand(
       }
       return 1;
     }
-    if (invocation.kind === "check") return 0;
+    if (outputDirectory === undefined) return 0;
 
-    const outputDirectory = invocation.outputDirectory === undefined
-      ? resolve(program.directory, "dist")
-      : resolve(context.cwd, invocation.outputDirectory);
     const protectedPaths = [
       ...program.files.map(({ path }) => path),
       program.manifestPath,
@@ -217,6 +224,19 @@ async function loadProgram(program: Program, roots: readonly string[]): Promise<
     throw new ProjectError("one or more roots disappeared or became excluded during discovery");
   }
   return { files, packages, rootIds, sources };
+}
+
+/**
+ * The output directory as the sources are spelled: through its symbolic links,
+ * as discovery resolves the project's. One the write will refuse is left as
+ * written, for the write to report.
+ */
+async function mapDirectoryOf(outputDirectory: string): Promise<string> {
+  try {
+    return await canonicalProspectiveOutputPath(outputDirectory);
+  } catch {
+    return outputDirectory;
+  }
 }
 
 function optionsOf(program: Program, packages: readonly ProjectPackage[]): ProjectOptions {

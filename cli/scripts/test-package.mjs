@@ -98,6 +98,7 @@ export union Token = One | Two
   assert.ok(!existsSync(join(project, "dist")), "check must write no output");
   hexc(["build", "Main.hex"]);
   assert.ok(existsSync(join(project, "dist", "Main.d.ts")));
+  assert.equal(JSON.parse(readFileSync(join(project, "dist", "Main.js.map"), "utf8")).file, "Main.js");
   assert.ok(existsSync(join(project, "dist", "Types.js")));
   assert.ok(!existsSync(join(project, "dist", "Unused.js")));
   assert.equal(command(process.execPath, ["dist/Main.js"], project).stdout, "Hello from npm\n");
@@ -219,6 +220,7 @@ Stdio.writeLine~("renamed module")
   assert.deepEqual(readdirSync(join(renamed, "dist", "FOO", "Bar")).sort(), [
     "Main.d.ts",
     "Main.js",
+    "Main.js.map",
   ]);
   console.log(`${manifest.version}: installed hexc package checks passed on ${process.version} (${process.platform})`);
 } finally {

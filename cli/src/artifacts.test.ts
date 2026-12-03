@@ -16,6 +16,7 @@ describe("compiler artifact mapping", () => {
     const artifacts = artifactsOf(compiled);
     expect([...artifacts.keys()]).toEqual(expect.arrayContaining([
       "Main.js",
+      "Main.js.map",
       "Main.d.ts",
       "hex.js",
       "hex.d.ts",

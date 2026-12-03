@@ -136,7 +136,7 @@ Source.File -> Lexed.File -> LaidOut.File -> Parsed.Module -> Resolved.Module ->
 
 The remaining v1 compiler work is concentrated beyond the core language surface:
 richer foreign classes and members, later FFI validation, the conditional generic constrained edition
-and public dictionary ABI, source maps, runtime integration, conformance fixtures, and
+and public dictionary ABI, runtime integration, conformance fixtures, and
 the finalized portable-JavaScript profile.
 
 A local Node compiler alpha provides `hexc check` and `hexc build`; see the

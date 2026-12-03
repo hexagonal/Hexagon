@@ -10,6 +10,7 @@ export function artifactsOf(project: CompiledProject): ReadonlyMap<string, strin
   };
   for (const unit of project.modules) {
     add(replaceExtension(unit.path, ".js"), unit.javascript.text);
+    add(replaceExtension(unit.path, ".js.map"), unit.sourceMap.text);
     add(replaceExtension(unit.path, ".d.ts"), unit.declarations.text);
   }
   if (project.runtimeDeclarations !== undefined) {

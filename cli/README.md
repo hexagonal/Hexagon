@@ -54,6 +54,8 @@ node dist/Main.js
 
 `check` reports errors without writing files. `build` checks the program and writes
 its JavaScript, declarations and support files into the project's `dist` directory.
+Each module's `Name.js` has its source map beside it, `Name.js.map`, so tools that
+read source maps, such as Node's `--enable-source-maps`, point at your `.hex` source.
 It prints the emitted entry paths. Neither command runs your program; Node runs
 the generated module's top-level code. There is no automatically invoked `main`
 function. `Stdio`, `File` and `Process` call Node, so a program that imports them

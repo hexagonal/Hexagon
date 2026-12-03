@@ -724,7 +724,7 @@ async function canonicalPath(path: string): Promise<string> {
   }
 }
 
-async function canonicalProspectiveOutputPath(path: string): Promise<string> {
+export async function canonicalProspectiveOutputPath(path: string): Promise<string> {
   const absolute = resolve(path);
   const directStatus = await optionalLstat(absolute);
   if (directStatus?.isSymbolicLink()) {
