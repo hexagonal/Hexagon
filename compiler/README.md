@@ -122,8 +122,9 @@ and fundamental specializations. Exported aliases remain named TypeScript aliase
 opaque records and unions receive collision-safe private-symbol brands without exporting
 their constructors. Exported opaque foreign types receive the same collision-safe
 brand treatment, and exported foreign values and functions retain their declared signatures.
-Source maps, the conditional generic constrained edition, public dictionaries, richer types, and the
-finalized portable target profile remain later emission slices.
+Every emitted module carries a source map (`spec/source-maps.md`). The conditional generic
+constrained edition, public dictionaries, richer types, and the finalized portable target
+profile remain later emission slices.
 
 Documentation comments (`spec/doc-comments.md`, ruling #191) run the length of the
 pipeline as metadata. The lexer classifies `{-- ... -}` trivia at the opener; the

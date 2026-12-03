@@ -65,12 +65,14 @@ export function joinPath(directory: string, path: string): string {
 }
 
 /**
- * The route from the directory `from` to the file `to`, both host paths
- * counted from one root: `../` for each directory of `from` the two do not
- * share, then the rest of `to`. Never absolute, since a source map's names are
- * counted from the map (`source-maps.md` §1).
+ * The route from the directory `from` to the file `to`, both host paths:
+ * `../` for each directory of `from` the two do not share, then the rest of
+ * `to`. Never absolute, since a source map's names are counted from the map
+ * (`source-maps.md` §1), so there is none between two roots (two Windows
+ * drives, or a share and a drive), and that is `undefined`.
  */
-export function relativePath(from: string, to: string): string {
+export function relativePath(from: string, to: string): string | undefined {
+  if (pathRoot(from) !== pathRoot(to)) return undefined;
   const fromParts = from.split("/").filter((part) => part !== "" && part !== ".");
   const toParts = to.split("/").filter((part) => part !== "" && part !== ".");
   let index = 0;
@@ -82,4 +84,12 @@ export function relativePath(from: string, to: string): string {
     index += 1;
   }
   return `${"../".repeat(fromParts.length - index)}${toParts.slice(index).join("/")}`;
+}
+
+/** A host path's root: a Windows drive, a UNC share's host, or `/`. */
+function pathRoot(path: string): string {
+  const drive = /^([A-Za-z]):/u.exec(path);
+  if (drive !== null) return `${drive[1]!.toUpperCase()}:`;
+  const share = /^\/\/([^/]+)/u.exec(path);
+  return share === null ? "/" : `//${share[1]!.toLowerCase()}`;
 }
