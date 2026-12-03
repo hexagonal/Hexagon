@@ -574,7 +574,7 @@ The floored convention recorded as decided in Primitive Types §2 is **downgrade
 | `!` in prefix-expression position | "Hexagon spells logical negation `not`" — parser-selected since #355 made `!` the call-mark token (Lexer §8.2/§10; a mark outside its grammatical seats gets Effects §9's mark-position error) |
 | `^` or `~` in prefix or infix position, and `x^(y)` on a callee that is not a function | the `**` (power), `bxor` and `bnot` redirects, parser-selected: `^` and `~` are the fail and never-fails marks (Effects §1), tokens only in a mark's seats (Lexer §8.3/§10) |
 | `&&` / `\|\|` | lex error: "use `and` / `or`" |
-| Non-`Bool` operand to logic ops or `if`/`while` condition | ordinary type error; **never** suggest truthiness or coercion |
+| Non-`Bool` operand to logic ops, or an `if`, `while` or `assert` condition | ordinary type error; **never** suggest truthiness or coercion |
 | `a < b > c` | "comparison chains cannot mix `<` and `>`; split into `a < b and b > c`" |
 | `a != b != c` | "`!=` does not chain; write the pairwise comparisons explicitly" |
 | Relational op on a union without `Ord` | "ordering is not defined for union `Shape`" |
