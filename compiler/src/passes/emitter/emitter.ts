@@ -4522,14 +4522,17 @@ class JavaScriptEmitter {
    * Where a body entered apart from its item stops (`source-maps.md` §2): a
    * function's, an arm's, a branch's. A body written as one expression is one
    * stop, at the expression; so is a block of one expression, which emits as
-   * that expression. A block of more than that is entered at its first item's
+   * that expression, not counting the `let`s a destructuring parameter opens
+   * it with. A block of more than that is entered at its first item's
    * stop, which `#emitItem` writes, so it needs none here. An `else` the
    * parser inserted (`IfExpr.elseless`) is no body, and its caller asks
    * nothing.
    */
   #bodyStop(body: Core.Expr): Source.Span | undefined {
     if (body.kind !== "Block") return body.span;
-    const [only, ...rest] = body.items;
+    const [only, ...rest] = body.items.filter(
+      (item) => item.kind !== "LetPattern" || !destructuresParameter(item),
+    );
     return only?.kind === "ExprItem" && rest.length === 0 ? only.span : undefined;
   }
 
@@ -15547,13 +15550,24 @@ function runsCode(item: Core.Item): boolean {
   switch (item.kind) {
     case "Let":
       return item.value.kind !== "Lambda";
-    case "Var":
     case "LetPattern":
+      return !destructuresParameter(item);
+    case "Var":
     case "ExprItem":
       return true;
     default:
       return false;
   }
+}
+
+/**
+ * Whether `item` is the `let` a destructuring parameter opens its function's
+ * body with (Pattern Matching §6.5). A parameter is no item, so it has no stop.
+ * Its value is the parameter, spanned as the parameter's pattern is, where a
+ * written `let`'s value starts after its pattern.
+ */
+function destructuresParameter(item: Core.LetPatternItem): boolean {
+  return item.value.span.start.offset === item.span.start.offset;
 }
 
 /**
@@ -15578,6 +15592,7 @@ function withoutLeadingStop(line: string): string {
   const code = line.trimStart();
   if (!code.startsWith(STOP_OPEN)) return line;
   const close = code.indexOf(STOP_CLOSE);
+  if (close < 0) return line;
   return withoutLeadingStop(`${line.slice(0, line.length - code.length)}${code.slice(close + 1)}`);
 }
 

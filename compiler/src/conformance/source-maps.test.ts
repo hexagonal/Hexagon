@@ -392,6 +392,25 @@ let hourOf(t: Time): Int =
     ]);
   });
 
+  test("a destructuring parameter is no item, and has no stop", () => {
+    expect(stops(`module Main
+
+let add((a, b): (Int, Int)): Int = a + b
+
+let sum = [(1, 2)].map(((a, b)) => a + b)
+
+let both((a, b): (Int, Int)): Int =
+    let c = a + b
+    c
+`)).toEqual([
+      "3:36 a + b",
+      "5:1 let sum = [(1, 2)].map(((a, b)) => a + b)",
+      "5:36 a + b)",
+      "8:5 let c = a + b",
+      "9:5 c",
+    ]);
+  });
+
   test("columns count UTF-16 code units in the source and in the JavaScript", () => {
     const source = `module Main
 
@@ -468,6 +487,15 @@ describe("the map (§1)", () => {
     ], { directory: "/work/my app", outputDirectory: "/work/out #1" });
     expect(JSON.parse(moduleNamed(project, "Main").sourceMap.text).sources)
       .toEqual(["../my%20app/main.hex"]);
+  });
+
+  test("a project file outside the project's directory is named as a host's source, with its text", () => {
+    const project = compileFiles([
+      ["/elsewhere/main.hex", "module Main\n\nDebug.log(\"hi\")\n"],
+    ], { directory: "/work/app", outputDirectory: "/work/app/dist" });
+    const map = JSON.parse(moduleNamed(project, "Main").sourceMap.text) as SourceMap;
+    expect(map.sources).toEqual(["hex:///elsewhere/main.hex"]);
+    expect(map.sourcesContent).toEqual(["module Main\n\nDebug.log(\"hi\")\n"]);
   });
 
   test("the standard library's sources are named under `Hex/` with their text, and no map holds an absolute path", () => {

@@ -382,7 +382,7 @@ export interface ProjectOptions {
   readonly directory?: string;
   /**
    * The directory the host writes the emitted files under, spelled as
-   * `directory` is. A module's source map names a file of the project by its
+   * `directory` is: from the same root, with no `.` or `..` segment. A module's source map names a file of the project by its
    * path from the map's own directory (`source-maps.md` §1), and this is what
    * that path is counted from. Where either is absent, the map names the
    * project's files as it names every other source, by `hex:///` and the name
@@ -2283,8 +2283,12 @@ function compileProjectWith(
     if (unit === undefined) return undefined;
     const place = placeOf(unit);
     const projects = unit.injected === undefined && unit.packageName === options.packageName;
-    if (projects && options.directory !== undefined && options.outputDirectory !== undefined) {
-      return { name: pathUrl(relativePath(mapDirectory, joinPath(options.directory, place))) };
+    const within = options.directory === undefined ? undefined : joinPath(options.directory, "");
+    // A project file outside the project's directory has no path a map may
+    // name, and is named as a file a host supplies.
+    if (projects && within !== undefined && options.outputDirectory !== undefined &&
+      unit.source.path.startsWith(within)) {
+      return { name: pathUrl(relativePath(mapDirectory, unit.source.path)) };
     }
     return { name: `hex:///${pathUrl(place)}`, content: unit.source.text };
   };
