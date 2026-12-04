@@ -2,7 +2,7 @@
 
 The Hexagon language server: the process that exposes Hexagon language intelligence through Microsoft's Language Server Protocol (LSP).
 
-Five slices are implemented, and a sixth has begun, over a compiler-owned analysis session: diagnostics, hover, go-to-definition and find-references; then semantic tokens, rename and completion; then quick fixes, the diagnostic-driven half of code actions, each plain one preferred and, beside a call's mark repair, one that applies every such repair in the file that is its report's only one; then documentation in hover and completion; then signature help and inlay hints. Refactorings have begun, with a pipeline and calls, a match function and its lambda, and a record's puns and its fields written out, each written as the other, a dot call written as its qualified call, arms with one body combined into one or split again, a type alias introduced or written out, and a selected expression extracted into a `let`. Format document and Format selection are served too. Workspace symbols are not, and the server does not announce them; a capability announced but unimplemented offers the user a command that silently does nothing.
+Five slices are implemented, and a sixth has begun, over a compiler-owned analysis session: diagnostics, hover, go-to-definition and find-references; then semantic tokens, rename and completion; then quick fixes, the diagnostic-driven half of code actions, each plain one preferred and, beside a call's mark repair, one that applies every such repair in the file that is its report's only one; then documentation in hover and completion; then signature help and inlay hints. Refactorings have begun, with a pipeline and calls, a match function and its lambda, and a record's puns and its fields written out, each written as the other, a dot call written as its qualified call, arms with one body combined into one or split again, a type alias introduced or written out, and a selected expression extracted into a `let` or into a function. Format document and Format selection are served too. Workspace symbols are not, and the server does not announce them; a capability announced but unimplemented offers the user a command that silently does nothing.
 
 This document states the boundary between the language server and the compiler. That boundary is the reason the server is small: every request handler converts coordinates, asks the session one question, and converts the answer back.
 
@@ -871,6 +871,78 @@ writes to. A selected block, which has statements of its own, is refused.
 Other copies of the same expression are left as they are. Like the rest, it
 comes only when asked, and is never preferred.
 
+### An expression extracted into a function
+
+**Extract into a function**, on a selection of one whole expression, makes it
+a new function's body (`queries/extract-function.ts`): a `let` at the top
+level, just above the declaration the selection is in and the comments
+written on it, and a call in the expression's place. The function is
+`extracted`, or the first of `extracted2`, `extracted3`… the module does not
+write, one stand-in in the definition and the call for the dev to type once.
+
+```hexagon
+export let report(net: Int, rate: Int): String =
+    let total = net + net * rate
+    "Total: ${total}"
+```
+
+with `net + net * rate` selected becomes
+
+```hexagon
+let extracted(net, rate) = net + net * rate
+
+export let report(net: Int, rate: Int): String =
+    let total = extracted(net, rate)
+    "Total: ${total}"
+```
+
+**Its parameters are the names it reads from its declaration.** A name whose
+binding is inside the declaration and outside the selection is handed on by
+name, in the order of first use, with any whose type is a function last
+(Function Last). A name declared at the top level stays a name, since the
+function goes where it is already declared. A `fun` block is one declaration,
+so a member's siblings are handed on, and the function goes above the block.
+An expression that reads no such name is a function of no parameters,
+`extracted()`. A `var` declared outside the selection and assigned in it is
+refused, as a lambda that assigned it would be (Statements §6.2); one it only
+reads is handed on.
+
+**It runs exactly when it ran before.** The call stands where the expression
+stood, and its arguments are names, whose reading does nothing, so nothing
+runs earlier, later, more often or less often. The right side of `and`, a
+`while` head and a `when` guard are offered, where Extract into a `let`
+refuses them. An `assert`'s condition is refused, since `assert` reports the
+text, which would then be the call.
+
+**The call wears the mark its calls make together.** Read from the marks the
+expression's own calls wear, outside the lambdas it builds (Effects §3.1):
+`~` where one is impure, `^` where one may fail, `!` for both. A failure a form
+inside it handles leaves the `^` out: a reading `?`, `attempt`, `assume`, and a
+`try` or a `match`'s `catch` with an unguarded arm that catches everything
+(§3.6). A captured callback's call counts as written, since its colour reaches
+the new function's face through the parameter.
+
+**No types unless one is needed.** The edit is compiled with no types first,
+then with the result's type, then with the parameters', then with both, and
+the first that keeps everything is offered, as for Extract into a `let`: no
+report appears anywhere that was not there before, every name the module
+declares keeps its type, and the call has the type the expression had there.
+So `let extracted(x, y): BigInt = x * y` is written where the call's place is
+a `BigInt`, and `let extracted(xs: Vector(Int)) = xs.length()` where a dot
+call needs its subject's type. The names the body declares are left out of
+the comparison: the parameters generalize them, and the call instantiates
+them again at the types it hands on, which the call's own type shows.
+
+**Its layout.** A body of one line that fits is written on the head's line,
+and so is one whose first line ends in the bracket that opens it, as a
+value's is. Any other, a block among them, goes below the head, one step in.
+Its lines after the first keep their place against the first's line, and its
+comments go with it.
+
+**One expression, one place.** Only a selection of one whole expression is
+offered it, and only the selected copy is replaced. Like the rest, it comes
+only when asked, and is never preferred.
+
 ## Formatting
 
 Format document and Format selection answer `textDocument/formatting` and `textDocument/rangeFormatting` with the compiler's `formatDocument` and `formatSelection` (`spec/canonical-layout.md`; `src/formatting.ts` translates). Every edit is a run of whitespace, and may take in a trailing comma or a union's leading bar Format document adds (§14, §16). A selection widens to the top-level items it touches, and the text there is exactly what Format document writes (§2.2). A client that takes a registration gets formatting registered for Hexagon files alone, so `hexagon.json`, which the client also sends, keeps the editor's own JSON formatter; a request for a manifest is answered with nothing.
@@ -951,8 +1023,8 @@ The sixth begins with:
 17. the inferred type written down where a hint stands, a whole header's at
     once, and a written type removed, in both, each checked by compiling it;
     and
-18. a selected expression extracted into a `let`, in both, checked by
-    compiling it.
+18. a selected expression extracted into a `let` or into a function, in
+    both, each checked by compiling it.
 
 Workspace symbols follow as the necessary compiler services become stable. Features are not simulated with textual guesses when semantic information is required — where these slices read source text, it is to locate a name the tree already said was there, or to read a half-typed line no tree describes yet, never to decide what a name means.
 

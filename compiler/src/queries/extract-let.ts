@@ -88,7 +88,7 @@ export type ExtractLet =
   | { readonly title: string; readonly disabled: string; readonly candidates?: undefined };
 
 /** A parsed node, and the field of its parent it stands in. */
-interface Step {
+export interface Step {
   readonly node: Record<string, unknown>;
   readonly key: string;
 }
@@ -221,7 +221,7 @@ export function shownAlone(scheme: Typed.Scheme): string {
 }
 
 /** The objects from a module's items down to `target`, each with the field that holds the next. */
-function pathTo(items: readonly Parsed.Item[], target: object): readonly Step[] | undefined {
+export function pathTo(items: readonly Parsed.Item[], target: object): readonly Step[] | undefined {
   const steps: Step[] = [];
   const walk = (value: unknown, owner: Record<string, unknown> | undefined, key: string): boolean => {
     if (value === target) return true;
@@ -435,18 +435,18 @@ function short(file: Source.File, span: Source.Span): string {
   return line.length > 40 ? `${line.slice(0, 39)}…` : line;
 }
 
-function ungroup(expression: Parsed.Expr): Parsed.Expr {
+export function ungroup(expression: Parsed.Expr): Parsed.Expr {
   return expression.kind === "Group" ? ungroup(expression.expression) : expression;
 }
 
 /** A lone integer literal, negated or not. */
-function lone(expression: Parsed.Expr): boolean {
+export function lone(expression: Parsed.Expr): boolean {
   const bare = ungroup(expression);
   return bare.kind === "Integer" || (bare.kind === "Unary" && bare.operator === "Negate" && ungroup(bare.operand).kind === "Integer");
 }
 
 /** An expression's text's end, without the spaces and line breaks its span can carry, and never past `limit`. */
-function endOf(file: Source.File, parsed: Parsed.Module, expression: Parsed.Expr, limit: number): number {
+export function endOf(file: Source.File, parsed: Parsed.Module, expression: Parsed.Expr, limit: number): number {
   let at = Math.min(expression.span.end.offset, limit);
   const inComment = (offset: number): boolean =>
     parsed.comments.some(({ span }) => span.start.offset <= offset && offset < span.end.offset);
@@ -455,7 +455,7 @@ function endOf(file: Source.File, parsed: Parsed.Module, expression: Parsed.Expr
 }
 
 /** `extracted`, or the first of `extracted2`, `extracted3`, … the module does not write. */
-function freshName(parsed: Parsed.Module): string {
+export function freshName(parsed: Parsed.Module): string {
   const written = namesIn(parsed.items);
   for (let count = 1;; count += 1) {
     const name = count === 1 ? "extracted" : `extracted${count}`;
@@ -557,7 +557,7 @@ function layouts(
 }
 
 /** The text an edit's output starts from: everything before the edit, so offsets in it are the edited file's. */
-class Built {
+export class Built {
   text: string;
   readonly #source: string;
   readonly #runs: { readonly from: number; readonly to: number; readonly at: number }[] = [];
@@ -617,7 +617,7 @@ class Built {
 }
 
 /** The number of spaces a line begins with. */
-function indentation(text: string, lineStart: number): number {
+export function indentation(text: string, lineStart: number): number {
   let at = lineStart;
   while (text[at] === " ") at += 1;
   return at - lineStart;
@@ -695,7 +695,7 @@ function readsNamed(
 }
 
 /** A parsed value with each node `by` names, found by identity, taken for what it maps to, in one pass. */
-function substituted(value: unknown, by: ReadonlyMap<object, unknown>): unknown {
+export function substituted(value: unknown, by: ReadonlyMap<object, unknown>): unknown {
   if (value !== null && typeof value === "object" && by.has(value)) return substituted(by.get(value), by);
   if (Array.isArray(value)) return value.map((each) => substituted(each, by));
   if (value === null || typeof value !== "object") return value;
@@ -704,11 +704,11 @@ function substituted(value: unknown, by: ReadonlyMap<object, unknown>): unknown 
   return copy;
 }
 
-function withoutComments(modules: unknown): unknown {
+export function withoutComments(modules: unknown): unknown {
   return (modules as readonly Record<string, unknown>[]).map(({ comments: _, ...rest }) => rest);
 }
 
-function commentTexts(modules: unknown): string {
+export function commentTexts(modules: unknown): string {
   return JSON.stringify(
     (modules as readonly Parsed.Module[]).flatMap(({ comments }) => comments.map(({ text }) => text)).sort(),
   );

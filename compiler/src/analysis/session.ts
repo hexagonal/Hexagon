@@ -104,6 +104,7 @@ import { type WrittenTypeRefactoring, writtenTypeRefactorings } from "../queries
 import { dotQualifiedRefactorings } from "../queries/dot-qualified.js";
 import { pipeCallRefactorings } from "../queries/pipe-calls.js";
 import { type ExtractLet, extractLet, shownAlone } from "../queries/extract-let.js";
+import { type ExtractFunction, extractFunction } from "../queries/extract-function.js";
 import { snippetOf, type Snippet } from "./snippet.js";
 import { EMPTY_ARM_BLOCK } from "../passes/parser/parser.js";
 import { destructSplits } from "../passes/checker/checker.js";
@@ -1149,7 +1150,18 @@ export class AnalysisSession {
             end: range.end,
             fileOfModule: (moduleName) => analysis.fileIdOfModule(moduleName),
           });
-          if (extract !== undefined) actions.push(this.#extractLetAction(normalized, source, extract));
+          if (extract !== undefined) actions.push(this.#extractAction(normalized, source, letExtract(extract)));
+          // The selected expression made a function's body (`queries/extract-function.ts`).
+          const lifted = extractFunction({
+            file: source,
+            parsed,
+            typed,
+            resolved,
+            start: range.start,
+            end: range.end,
+            fileOfModule: (moduleName) => analysis.fileIdOfModule(moduleName),
+          });
+          if (lifted !== undefined) actions.push(this.#extractAction(normalized, source, functionExtract(lifted)));
         }
         // A type written down where a hint stands, or a written one removed
         // (`queries/written-types.ts`): each checked by compiling it.
@@ -1592,27 +1604,30 @@ export class AnalysisSession {
   }
 
   /**
-   * Extract into a `let` as an action: the first of its candidates that
-   * compiles keeping everything, or refused with the reason.
+   * Extract into a `let` or into a function as an action: the first of its
+   * candidates that compiles keeping everything, or refused with the reason.
    *
    * Each candidate is compiled, and kept only where no report appears anywhere
    * that was not there before, every name the module declares keeps its type,
    * each found again where the edit moved it, as `#verifyWrittenTypes` asks,
-   * and the new name, where it is used, has the type the expression had
-   * there (plan decision 3). At the use, not at the `let`: a `let` that
-   * generalizes is instantiated again at its use, which is no change. The candidate without a type comes first, so the type
-   * is written only where the expression on its own would have another: `x *
-   * y` named in a function whose result is a `BigInt` multiplies `BigInt`s
-   * where it stands and `Int`s on its own. A lone integer literal is the
-   * exception, left untyped: on its own it is an `Int`, widened where it is
-   * used, which is the same number.
+   * and the new name's use, or the call, has the type the expression had
+   * there (plan decision 3). At the use, not at the definition: a `let` that
+   * generalizes is instantiated again at its use, which is no change. So too
+   * the names a function's body declares, which its parameters generalize
+   * there and its call instantiates again at the types it is handed. The
+   * candidate that writes fewest types comes first, so a type is written only
+   * where the expression on its own would have another: `x * y` named in a
+   * function whose result is a `BigInt` multiplies `BigInt`s where it stands
+   * and `Int`s on its own. A lone integer literal is the exception, its type
+   * left unwritten: on its own it is an `Int`, widened where it is used, which
+   * is the same number.
    */
-  #extractLetAction(path: string, source: Source.File, extract: ExtractLet): CodeAction {
+  #extractAction(path: string, source: Source.File, extract: Extraction): CodeAction {
     const { title } = extract;
     if (extract.candidates === undefined) return { title, kind: "refactor", edits: [], disabled: extract.disabled };
     let objection: string | undefined;
     for (const candidate of extract.candidates) {
-      const doing = "Naming it with a `let`";
+      const { doing } = extract;
       const { start, end, replacement } = candidate.edit;
       const probe = new AnalysisSession(this.#options);
       for (const [owner, written] of this.#texts) {
@@ -1631,7 +1646,8 @@ export class AnalysisSession {
       }
       const now = namesByOffset(probe.#analyze().modulesIn(path));
       if (refused === undefined) {
-        for (const declaration of declaredNames(this.#analyze().modulesIn(path))) {
+        for (const declared of declaredNames(this.#analyze().modulesIn(path))) {
+          const declaration = declared.filter(({ bindingSpan }) => !extract.body(bindingSpan.start.offset));
           const after = declaration.map(({ bindingSpan }) => {
             const moved = candidate.moved(bindingSpan.start.offset);
             return moved === undefined ? undefined : now.get(moved);
@@ -1645,19 +1661,15 @@ export class AnalysisSession {
         }
       }
       if (refused === undefined) {
-        // At the use, where a `let` that generalizes is instantiated again.
+        // At the use, where a definition that generalizes is instantiated again.
         const [module] = probe.#analyze().modulesIn(path);
         const use = module === undefined
           ? undefined
-          : selectedExpression(
-            { file: module.source, parsed: module.parsed, typed: module.typed },
-            candidate.use,
-            candidate.use + extract.name.length,
-          );
+          : selectedExpression({ file: module.source, parsed: module.parsed, typed: module.typed }, candidate.use.start, candidate.use.end);
         const alone = use === undefined
           ? undefined
           : shownAlone({ variables: [...Typed.collectTypeVariables(use.type)], constraints: [], type: use.type });
-        if (alone !== extract.seat && !(extract.literal && !candidate.typed)) {
+        if (alone !== extract.seat && !(extract.literal && !candidate.typesResult)) {
           refused = `On its own its type would be \`${alone ?? "nothing"}\`, not the \`${extract.seat}\` it has here` +
             (extract.unwritable === undefined ? "." : `, and the type cannot be written: ${extract.unwritable}.`);
         }
@@ -3016,4 +3028,56 @@ function normalizePath(path: string): string {
     else parts.push(part);
   }
   return `${absolute ? "/" : ""}${parts.join("/")}`;
+}
+
+/** Extract into a `let` or into a function, as `#extractAction` checks it. */
+type Extraction =
+  | {
+    readonly title: string;
+    /** What the edit does, to open a refusal's sentence. */
+    readonly doing: string;
+    readonly candidates: readonly {
+      readonly edit: { readonly start: number; readonly end: number; readonly replacement: string };
+      readonly placeholders: readonly Diagnostics.Placeholder[];
+      readonly moved: (offset: number) => number | undefined;
+      /** Where the new name's use, or the call, stands in the edited text. */
+      readonly use: { readonly start: number; readonly end: number };
+      /** Whether the expression's type is written. */
+      readonly typesResult: boolean;
+    }[];
+    readonly seat: string;
+    readonly literal: boolean;
+    readonly unwritable?: string;
+    /** Whether an offset of the text before the edit is in a new function's body, whose names are not compared. */
+    readonly body: (offset: number) => boolean;
+    readonly disabled?: undefined;
+  }
+  | { readonly title: string; readonly disabled: string; readonly candidates?: undefined };
+
+function letExtract(extract: ExtractLet): Extraction {
+  if (extract.candidates === undefined) return extract;
+  return {
+    ...extract,
+    doing: "Naming it with a `let`",
+    body: () => false,
+    candidates: extract.candidates.map((candidate) => ({
+      ...candidate,
+      use: { start: candidate.use, end: candidate.use + extract.name.length },
+      typesResult: candidate.typed,
+    })),
+  };
+}
+
+function functionExtract(extract: ExtractFunction): Extraction {
+  if (extract.candidates === undefined) return extract;
+  return {
+    ...extract,
+    doing: "Making it a function",
+    body: (offset) => extract.body.start <= offset && offset < extract.body.end,
+    candidates: extract.candidates.map((candidate) => ({
+      ...candidate,
+      use: candidate.call,
+      typesResult: candidate.typed === "result" || candidate.typed === "both",
+    })),
+  };
 }
