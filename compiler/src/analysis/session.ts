@@ -93,6 +93,7 @@ import {
   expressionHoverRanges,
   expressionTypeAt,
   expressionTypeOfSelection,
+  selectedExpression,
 } from "../queries/expression-types.js";
 import { selectionRangesAt } from "../queries/syntax-nodes.js";
 import { matchFunctionRefactorings } from "../queries/match-function.js";
@@ -102,6 +103,7 @@ import { typeAliasRefactorings } from "../queries/type-aliases.js";
 import { type WrittenTypeRefactoring, writtenTypeRefactorings } from "../queries/written-types.js";
 import { dotQualifiedRefactorings } from "../queries/dot-qualified.js";
 import { pipeCallRefactorings } from "../queries/pipe-calls.js";
+import { type ExtractLet, extractLet, shownAlone } from "../queries/extract-let.js";
 import { snippetOf, type Snippet } from "./snippet.js";
 import { EMPTY_ARM_BLOCK } from "../passes/parser/parser.js";
 import { destructSplits } from "../passes/checker/checker.js";
@@ -1135,6 +1137,20 @@ export class AnalysisSession {
             ],
           });
         }
+        // The selected expression named by a `let` (`queries/extract-let.ts`),
+        // checked by compiling it.
+        if (range.start < range.end) {
+          const extract = extractLet({
+            file: source,
+            parsed,
+            typed,
+            resolved,
+            start: range.start,
+            end: range.end,
+            fileOfModule: (moduleName) => analysis.fileIdOfModule(moduleName),
+          });
+          if (extract !== undefined) actions.push(this.#extractLetAction(normalized, source, extract));
+        }
         // A type written down where a hint stands, or a written one removed
         // (`queries/written-types.ts`): each checked by compiling it.
         const text = this.#texts.get(normalized);
@@ -1573,6 +1589,92 @@ export class AnalysisSession {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Extract into a `let` as an action: the first of its candidates that
+   * compiles keeping everything, or refused with the reason.
+   *
+   * Each candidate is compiled, and kept only where no report appears anywhere
+   * that was not there before, every name the module declares keeps its type,
+   * each found again where the edit moved it, as `#verifyWrittenTypes` asks,
+   * and the new name, where it is used, has the type the expression had
+   * there (plan decision 3). At the use, not at the `let`: a `let` that
+   * generalizes is instantiated again at its use, which is no change. The candidate without a type comes first, so the type
+   * is written only where the expression on its own would have another: `x *
+   * y` named in a function whose result is a `BigInt` multiplies `BigInt`s
+   * where it stands and `Int`s on its own. A lone integer literal is the
+   * exception, left untyped: on its own it is an `Int`, widened where it is
+   * used, which is the same number.
+   */
+  #extractLetAction(path: string, source: Source.File, extract: ExtractLet): CodeAction {
+    const { title } = extract;
+    if (extract.candidates === undefined) return { title, kind: "refactor", edits: [], disabled: extract.disabled };
+    let objection: string | undefined;
+    for (const candidate of extract.candidates) {
+      const doing = "Naming it with a `let`";
+      const { start, end, replacement } = candidate.edit;
+      const probe = new AnalysisSession(this.#options);
+      for (const [owner, written] of this.#texts) {
+        probe.setFile(owner, owner === path ? written.slice(0, start) + replacement + written.slice(end) : written);
+      }
+      const before = diagnosticTally(this.allDiagnostics(), []);
+      let refused: string | undefined;
+      for (const [key, appearance] of diagnosticTally(probe.allDiagnostics(), [])) {
+        if ((before.get(key)?.count ?? 0) >= appearance.count) continue;
+        refused = Diagnostics.closeSentence(
+          appearance.path === path
+            ? `${doing} would report a new problem: ${appearance.message}`
+            : `${doing} would break \`${appearance.path}\`: ${appearance.message}`,
+        );
+        break;
+      }
+      const now = namesByOffset(probe.#analyze().modulesIn(path));
+      if (refused === undefined) {
+        for (const declaration of declaredNames(this.#analyze().modulesIn(path))) {
+          const after = declaration.map(({ bindingSpan }) => {
+            const moved = candidate.moved(bindingSpan.start.offset);
+            return moved === undefined ? undefined : now.get(moved);
+          });
+          const was = shownTogether(declaration);
+          const is = shownTogether(after);
+          const changed = declaration.findIndex((_, at) => is[at] !== was[at]);
+          if (changed === -1) continue;
+          refused = `${doing} would change the type of \`${declaration[changed]!.name}\` from \`${was[changed]}\` to \`${is[changed] ?? "nothing"}\`.`;
+          break;
+        }
+      }
+      if (refused === undefined) {
+        // At the use, where a `let` that generalizes is instantiated again.
+        const [module] = probe.#analyze().modulesIn(path);
+        const use = module === undefined
+          ? undefined
+          : selectedExpression(
+            { file: module.source, parsed: module.parsed, typed: module.typed },
+            candidate.use,
+            candidate.use + extract.name.length,
+          );
+        const alone = use === undefined
+          ? undefined
+          : shownAlone({ variables: [...Typed.collectTypeVariables(use.type)], constraints: [], type: use.type });
+        if (alone !== extract.seat && !(extract.literal && !candidate.typed)) {
+          refused = `On its own its type would be \`${alone ?? "nothing"}\`, not the \`${extract.seat}\` it has here` +
+            (extract.unwritable === undefined ? "." : `, and the type cannot be written: ${extract.unwritable}.`);
+        }
+      }
+      if (refused === undefined) {
+        const span = source.span(start, end);
+        const snippet = snippetOf(source, { span, replacement, placeholders: candidate.placeholders });
+        return {
+          title,
+          kind: "refactor",
+          edits: [{ path, span, replacement, ...(snippet === undefined ? {} : { snippet }) }],
+        };
+      }
+      // The last refusal is the one to show: a written type's says why writing it did not help.
+      objection = refused;
+    }
+    return { title, kind: "refactor", edits: [], disabled: objection ?? "It could not be checked." };
   }
 
   /**

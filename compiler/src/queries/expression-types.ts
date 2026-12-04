@@ -95,6 +95,47 @@ export function expressionTypeOfSelection(
   return answer === undefined ? undefined : described(input, answer, answering!.span);
 }
 
+/** The expression a selection names exactly, as Extract into a `let` takes it. */
+export interface SelectedExpression {
+  /** The parsed expression, whose text is the selection's. */
+  readonly expression: Parsed.Expr;
+  /** The selection without the spaces, line breaks and comments at its ends. */
+  readonly start: number;
+  readonly end: number;
+  /** The type its text has where it stands, inside any conversion the checker made there. */
+  readonly type: Typed.Type;
+}
+
+/**
+ * The expression whose text is exactly a selection's, spaces, line breaks and
+ * comments at its ends aside, with the type the checker gave it there, or
+ * nothing: where the selection is not one whole expression, and where the
+ * checker gave that text no type of its own (a dot call's `receiver.name`) or
+ * could not type it.
+ */
+export function selectedExpression(input: ExpressionTypeInput, start: number, end: number): SelectedExpression | undefined {
+  const solid = solidText(input.file, input.parsed);
+  let from = start;
+  let to = end;
+  while (from < to && !solid(from)) from += 1;
+  while (to > from && !solid(to - 1)) to -= 1;
+  if (from === to) return undefined;
+  const trimmedEnd = (span: Source.Span): number => {
+    let at = span.end.offset;
+    while (at > span.start.offset && !solid(at - 1)) at -= 1;
+    return at;
+  };
+  const chain = enclosingNodes(syntaxTree(input.parsed), from, to);
+  const node = [...chain].reverse().find((each) =>
+    each.role === "expression" && each.span.start.offset === from && trimmedEnd(each.span) === to
+  );
+  if (node?.expression === undefined || node.expression.kind === "ErrorExpr") return undefined;
+  const typed = typedAt(input.typed)(node);
+  if (typed === undefined) return undefined;
+  const type = writtenType(input, typed);
+  return type.kind === "Error" ? undefined : { expression: node.expression, start: from, end: to, type };
+}
+
 /**
  * The type at a position that is not on a name: what the character there
  * answers, or, where the position is on no character (a space, a line break, a
