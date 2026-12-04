@@ -19,6 +19,9 @@ function session(text: string): AnalysisSession {
 /** Two foreign functions, one impure and one that may fail. */
 const WORLD = ["extern from \"./world.js\"", "    fun log(n: Int) ->~ Int", "    fun f(n: Int) ->^ Int", ""];
 
+/** The two, and one that is impure and may fail. */
+const WORLD3 = ["extern from \"./world.js\"", "    fun log(n: Int) ->~ Int", "    fun f(n: Int) ->^ Int", "    fun save(n: Int) ->! Int", ""];
+
 const program = (...lines: readonly string[]): string => ["module Main", "", ...lines, ""].join("\n");
 
 function action(source: string): CodeAction | undefined {
@@ -199,9 +202,9 @@ describe("Extract into a function", () => {
     ));
   });
 
-  test("writes the result's type where on its own it would have another", () => {
+  test("writes the types where on its own it would have another, and a call that widens what it hands on is no way to keep it", () => {
     expect(extracted(program("export let g(x: Int, y: Int): BigInt = ‸x * y‸"))).toBe(program(
-      "let extracted(x, y): BigInt = x * y",
+      "let extracted(x: Int, y: Int): BigInt = x * y",
       "",
       "export let g(x: Int, y: Int): BigInt = extracted(x, y)",
     ));
@@ -400,5 +403,121 @@ describe("Extract into a function", () => {
     expect(found?.edits[0]?.snippet?.text).toBe(
       "let ${1:extracted}(a) = a * 2\n\nexport let f(a: Int): Int = ${1:extracted}(a)$0",
     );
+  });
+
+  test("refuses a call that would widen what it hands on, and writes the parameters' types instead", () => {
+    expect(extracted(program("export let g(d: BigInt, i: Int): BigInt = ‸d + i * i‸"))).toBe(program(
+      "let extracted(d: BigInt, i: Int) = d + i * i",
+      "",
+      "export let g(d: BigInt, i: Int): BigInt = extracted(d, i)",
+    ));
+    expect(extracted(program(
+      "export let g(d: BigInt, i: Int): BigInt =",
+      "    ‸let t = i * i",
+      "    d + t‸",
+    ))).toBe(program(
+      "let extracted(i: Int, d: BigInt) =",
+      "    let t = i * i",
+      "    d + t",
+      "",
+      "export let g(d: BigInt, i: Int): BigInt =",
+      "    extracted(i, d)",
+    ));
+  });
+
+  test("refuses an edit that would take a report away", () => {
+    expect(extracted(program(
+      "export let g(a: Int): Int =",
+      "    var n = a",
+      "    let k = ‸() => n + 1‸",
+      "    k()",
+    ))).toBe(
+      "refused: Making it a function would take away a report: `n` is a `var` and cannot be used inside a lambda; copy it to a `let` first.",
+    );
+  });
+
+  test("goes above a block comment written on the declaration", () => {
+    expect(extracted(program("let k = 1", "{- A doc", "   for g. -}", "export let g(a: Int): Int = ‸a + k‸"))).toBe(program(
+      "let k = 1",
+      "",
+      "let extracted(a) = a + k",
+      "",
+      "{- A doc",
+      "   for g. -}",
+      "export let g(a: Int): Int = extracted(a)",
+    ));
+  });
+
+  test("marks the call for a pipe stage's mark, a `!` call's, and a `match`'s `catch`", () => {
+    expect(extracted(program(...WORLD3, "export let g(a: Int): Int = ‸a |> log~ |> f^‸"))).toBe(program(
+      ...WORLD3,
+      "let extracted(a) = a |> log~ |> f^",
+      "",
+      "export let g(a: Int): Int = extracted!(a)",
+    ));
+    expect(extracted(program(...WORLD3, "export let g(a: Int): Int = ‸save!(a)‸ + 1"))).toBe(program(
+      ...WORLD3,
+      "let extracted(a) = save!(a)",
+      "",
+      "export let g(a: Int): Int = extracted!(a) + 1",
+    ));
+    expect(extracted(program(
+      ...WORLD3,
+      "export let g(a: Int): Int =",
+      "    ‸match save!(a) with",
+      "        n => f^(n)",
+      "    catch",
+      "        _ as e => 0‸",
+    ))).toBe(program(
+      ...WORLD3,
+      "let extracted(a) =",
+      "    match save!(a) with",
+      "        n => f^(n)",
+      "    catch",
+      "        _ as e => 0",
+      "",
+      "export let g(a: Int): Int =",
+      "    extracted!(a)",
+    ));
+    expect(extracted(program(
+      ...WORLD3,
+      "export let g(a: Int): Int =",
+      "    ‸try save!(a)",
+      "    catch",
+      "        _ as e => 0‸",
+    ))).toBe(program(
+      ...WORLD3,
+      "let extracted(a) =",
+      "    try save!(a)",
+      "    catch",
+      "        _ as e => 0",
+      "",
+      "export let g(a: Int): Int =",
+      "    extracted~(a)",
+    ));
+  });
+
+  test("a `fun` block's first member hands on a sibling below it", () => {
+    expect(extracted(program(
+      "fun",
+      "    even(n: Int): Bool = if n == 0 then True else ‸odd(n - 1)‸",
+      "    odd(n: Int): Bool = if n == 0 then False else even(n - 1)",
+    ))).toBe(program(
+      "let extracted(n, odd) = odd(n - 1)",
+      "",
+      "fun",
+      "    even(n: Int): Bool = if n == 0 then True else extracted(n, odd)",
+      "    odd(n: Int): Bool = if n == 0 then False else even(n - 1)",
+    ));
+  });
+
+  test("a line too long for the head's goes below it", () => {
+    const long = "a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a";
+    expect(extracted(program(`export let g(a: Int): Int = ‸${long}‸`))).toBe(program(
+      "let extracted(a) =",
+      `    ${long}`,
+      "",
+      `export let g(a: Int): Int = extracted(a)`,
+    ));
   });
 });

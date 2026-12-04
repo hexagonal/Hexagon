@@ -16,6 +16,10 @@
  * everything else, is the session's, which compiles the edit
  * (`AnalysisSession.codeActions`).
  *
+ * - **The arguments.** A name handed on is read as it was, unless the
+ *   parameter it meets is more general than the name and the call widens it
+ *   there (Friendly Numerics §4): then the body would compute in the wider
+ *   type, and the session refuses the candidate (`ExtractFunctionCandidate.arguments`).
  * - **The parameters.** A name the expression reads whose binding is inside
  *   the declaration and outside the expression, in the order of first use,
  *   with any whose type is a function last (Function Last). A name declared
@@ -88,6 +92,8 @@ export interface ExtractFunctionCandidate {
   readonly placeholders: readonly Diagnostics.Placeholder[];
   /** Where the call starts and ends in the edited text. */
   readonly call: { readonly start: number; readonly end: number };
+  /** Where each name the call hands on stands in the edited text. */
+  readonly arguments: readonly { readonly start: number; readonly end: number }[];
   /** Where an offset of the text before the edit is after it; `undefined` for text the edit removes. */
   readonly moved: (offset: number) => number | undefined;
   readonly typed: Written;
@@ -179,11 +185,16 @@ export function extractFunction(input: ExtractFunctionInput): ExtractFunction | 
   if (text.slice(itemLine, declaration.start).trim() !== "") {
     return { title, disabled: "Its declaration does not begin its line, so there is no line above it for the function." };
   }
+  // A comment that ends on the line above, and starts its own line, is written on it.
   let insert = itemLine;
-  while (insert > 0) {
-    const above = text.lastIndexOf("\n", insert - 2) + 1;
-    if (!text.slice(above, insert).trim().startsWith("--")) break;
-    insert = above;
+  for (;;) {
+    const comment = parsed.comments.find(({ span }) =>
+      span.end.offset <= insert && text.slice(span.end.offset, insert).trim() === "" &&
+      !text.slice(span.end.offset, insert).includes("\n\n") &&
+      text.slice(text.lastIndexOf("\n", span.start.offset - 1) + 1, span.start.offset).trim() === ""
+    );
+    if (comment === undefined) break;
+    insert = text.lastIndexOf("\n", comment.span.start.offset - 1) + 1;
   }
 
   const named = ungroup(selected.expression);
@@ -234,6 +245,10 @@ export function extractFunction(input: ExtractFunctionInput): ExtractFunction | 
         { start: use, end: use + name.length, stop: 1 },
       ],
       call: { start: insert + use, end: insert + use + call.length },
+      arguments: parameters.reduce<{ readonly at: number; readonly spans: { start: number; end: number }[] }>(
+        ({ at, spans }, { name }) => ({ at: at + name.length + 2, spans: [...spans, { start: at, end: at + name.length }] }),
+        { at: insert + use + name.length + mark.length + 1, spans: [] },
+      ).spans,
       moved: (offset) =>
         offset < insert
           ? offset
@@ -320,10 +335,11 @@ function assignedNames(expression: Parsed.Expr): readonly string[] {
 function markOf(expression: Parsed.Expr): "" | "~" | "^" | "!" {
   let impure = false;
   let fails = false;
+  // `_`, a bare variable, or either named again with `as`.
+  const everything = (pattern: Parsed.Pattern): boolean =>
+    pattern.kind === "Wildcard" || pattern.kind === "Binding" || (pattern.kind === "As" && everything(pattern.pattern));
   const catchesAll = (arms: readonly Parsed.MatchArm[]): boolean =>
-    arms.some((arm) =>
-      arm.fault !== true && arm.guard === undefined && (arm.pattern.kind === "Wildcard" || arm.pattern.kind === "Binding")
-    );
+    arms.some((arm) => arm.fault !== true && arm.guard === undefined && everything(arm.pattern));
   const visit = (value: unknown, handled: boolean): void => {
     if (Array.isArray(value)) return value.forEach((each) => visit(each, handled));
     if (value === null || typeof value !== "object") return;

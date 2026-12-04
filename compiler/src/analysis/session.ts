@@ -95,6 +95,7 @@ import {
   expressionTypeOfSelection,
   selectedExpression,
 } from "../queries/expression-types.js";
+import { forEachTypedExpression } from "../queries/typed-walk.js";
 import { selectionRangesAt } from "../queries/syntax-nodes.js";
 import { matchFunctionRefactorings } from "../queries/match-function.js";
 import { recordPunRefactorings } from "../queries/record-puns.js";
@@ -1604,6 +1605,44 @@ export class AnalysisSession {
   }
 
   /**
+   * Why a call an edit writes converts an argument where it hands it on, if
+   * it does: a name handed to a parameter its body made more general is
+   * widened at the call (Friendly Numerics §4), so what the body computes in
+   * one type it would compute in the wider one. `let extracted(d, i) = d + i *
+   * i`, called with an `Int` `i` and a `BigInt` `d`, would square `i` as a
+   * `BigInt`, where it stood it squared an `Int`.
+   */
+  #convertedArgument(
+    probe: AnalysisSession,
+    path: string,
+    spans: readonly { readonly start: number; readonly end: number }[],
+    doing: string,
+  ): string | undefined {
+    if (spans.length === 0) return undefined;
+    const wanted = new Set(spans.map(({ start, end }) => `${start}:${end}`));
+    let found: string | undefined;
+    for (const { typed, source } of probe.#analyze().modulesIn(path)) {
+      forEachTypedExpression(typed, (expression) => {
+        if (found !== undefined || !wanted.has(`${expression.span.start.offset}:${expression.span.end.offset}`)) return;
+        const inner = expression.kind === "WidenNat" || expression.kind === "WidenInt" ||
+            expression.kind === "WidenBigInt" || expression.kind === "WidenDec"
+          ? expression.value
+          : expression.kind === "Call" && expression.callee.span.start.offset === expression.callee.span.end.offset
+          ? expression.arguments[0]
+          : undefined;
+        if (inner === undefined) return;
+        const shown = (type: Typed.Type): string =>
+          shownAlone({ variables: [...Typed.collectTypeVariables(type)], constraints: [], type });
+        const name = source.text.slice(expression.span.start.offset, expression.span.end.offset);
+        found = `${doing} would widen \`${name}\` where the call hands it on, from \`${shown(inner.type)}\` to \`${
+          shown(expression.type)
+        }\`, so the body would compute in the wider type.`;
+      });
+    }
+    return found;
+  }
+
+  /**
    * Extract into a `let` or into a function as an action: the first of its
    * candidates that compiles keeping everything, or refused with the reason.
    *
@@ -1634,8 +1673,9 @@ export class AnalysisSession {
         probe.setFile(owner, owner === path ? written.slice(0, start) + replacement + written.slice(end) : written);
       }
       const before = diagnosticTally(this.allDiagnostics(), []);
+      const after = diagnosticTally(probe.allDiagnostics(), []);
       let refused: string | undefined;
-      for (const [key, appearance] of diagnosticTally(probe.allDiagnostics(), [])) {
+      for (const [key, appearance] of after) {
         if ((before.get(key)?.count ?? 0) >= appearance.count) continue;
         refused = Diagnostics.closeSentence(
           appearance.path === path
@@ -1644,6 +1684,15 @@ export class AnalysisSession {
         );
         break;
       }
+      // A report that goes away is a program read another way too.
+      if (refused === undefined && extract.keepsReports) {
+        for (const [key, appearance] of before) {
+          if ((after.get(key)?.count ?? 0) >= appearance.count) continue;
+          refused = Diagnostics.closeSentence(`${doing} would take away a report: ${appearance.message}`);
+          break;
+        }
+      }
+      if (refused === undefined) refused = this.#convertedArgument(probe, path, candidate.arguments, doing);
       const now = namesByOffset(probe.#analyze().modulesIn(path));
       if (refused === undefined) {
         for (const declared of declaredNames(this.#analyze().modulesIn(path))) {
@@ -3044,12 +3093,16 @@ type Extraction =
       readonly use: { readonly start: number; readonly end: number };
       /** Whether the expression's type is written. */
       readonly typesResult: boolean;
+      /** The names a call hands on, in the edited text. */
+      readonly arguments: readonly { readonly start: number; readonly end: number }[];
     }[];
     readonly seat: string;
     readonly literal: boolean;
     readonly unwritable?: string;
     /** Whether an offset of the text before the edit is in a new function's body, whose names are not compared. */
     readonly body: (offset: number) => boolean;
+    /** Whether a report that goes away refuses the edit. */
+    readonly keepsReports: boolean;
     readonly disabled?: undefined;
   }
   | { readonly title: string; readonly disabled: string; readonly candidates?: undefined };
@@ -3060,10 +3113,12 @@ function letExtract(extract: ExtractLet): Extraction {
     ...extract,
     doing: "Naming it with a `let`",
     body: () => false,
+    keepsReports: false,
     candidates: extract.candidates.map((candidate) => ({
       ...candidate,
       use: { start: candidate.use, end: candidate.use + extract.name.length },
       typesResult: candidate.typed,
+      arguments: [],
     })),
   };
 }
@@ -3074,6 +3129,7 @@ function functionExtract(extract: ExtractFunction): Extraction {
     ...extract,
     doing: "Making it a function",
     body: (offset) => extract.body.start <= offset && offset < extract.body.end,
+    keepsReports: true,
     candidates: extract.candidates.map((candidate) => ({
       ...candidate,
       use: candidate.call,

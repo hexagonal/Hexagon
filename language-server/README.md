@@ -876,7 +876,7 @@ comes only when asked, and is never preferred.
 **Extract into a function**, on a selection of one whole expression, makes it
 a new function's body (`queries/extract-function.ts`): a `let` at the top
 level, just above the declaration the selection is in and the comments
-written on it, and a call in the expression's place. The function is
+written on it, line comments or block, and a call in the expression's place. The function is
 `extracted`, or the first of `extracted2`, `extracted3`… the module does not
 write, one stand-in in the definition and the call for the dev to type once.
 
@@ -918,8 +918,8 @@ text, which would then be the call.
 expression's own calls wear, outside the lambdas it builds (Effects §3.1):
 `~` where one is impure, `^` where one may fail, `!` for both. A failure a form
 inside it handles leaves the `^` out: a reading `?`, `attempt`, `assume`, and a
-`try` or a `match`'s `catch` with an unguarded arm that catches everything
-(§3.6). A captured callback's call counts as written, since its colour reaches
+`try` or a `match`'s `catch` with an unguarded arm that catches everything,
+`_` or a name, either named again with `as` (§3.6). A captured callback's call counts as written, since its colour reaches
 the new function's face through the parameter.
 
 **No types unless one is needed.** The edit is compiled with no types first,
@@ -927,11 +927,19 @@ then with the result's type, then with the parameters', then with both, and
 the first that keeps everything is offered, as for Extract into a `let`: no
 report appears anywhere that was not there before, every name the module
 declares keeps its type, and the call has the type the expression had there.
-So `let extracted(x, y): BigInt = x * y` is written where the call's place is
-a `BigInt`, and `let extracted(xs: Vector(Int)) = xs.length()` where a dot
-call needs its subject's type. The names the body declares are left out of
+Two more things are asked of a function. No report goes away, since a
+report that goes is a program read another way too. And no name the call
+hands on is widened there: a parameter more general than the name it meets
+takes it widened (Friendly Numerics §4), and the body would compute in the
+wider type, so `let extracted(d, i) = d + i * i` handed a `BigInt` `d` and an
+`Int` `i` would square `i` as a `BigInt` where it stood it squared an `Int`.
+So `let extracted(d: BigInt, i: Int) = d + i * i` is written there,
+`let extracted(xs: Vector(Int)) = xs.length()` where a dot call needs its
+subject's type, and `let extracted(x: Int, y: Int): BigInt = x * y` where
+the call's place is a `BigInt`. The names the body declares are left out of
 the comparison: the parameters generalize them, and the call instantiates
-them again at the types it hands on, which the call's own type shows.
+them again at the types it hands on, which the check on what it hands on and
+the call's own type show.
 
 **Its layout.** A body of one line that fits is written on the head's line,
 and so is one whose first line ends in the bracket that opens it, as a
