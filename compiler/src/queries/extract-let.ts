@@ -113,13 +113,13 @@ export function extractLet(input: ExtractLetInput): ExtractLet | undefined {
 
   // The innermost body, walking out from the selection, and what lies between.
   const effects = effectsOf(selected.expression);
-  let body: { readonly kind: "block"; readonly item: Parsed.Item } | { readonly kind: "slot"; readonly expression: Parsed.Expr } | undefined;
+  let body: { readonly kind: "block"; readonly item: Parsed.Item; readonly items: readonly Parsed.Item[] } | { readonly kind: "slot"; readonly expression: Parsed.Expr } | undefined;
   let inner: object = selected.expression;
   for (let at = path.length - 1; at >= 0 && body === undefined; at -= 1) {
     const { node, key } = path[at]!;
-    const refused = refusalAt(node, key, effects);
+    const refused = refusalAt(node, key, inner, effects);
     if (refused !== undefined) return { title, disabled: refused };
-    if (node.kind === "Block" && key === "items") body = { kind: "block", item: inner as Parsed.Item };
+    if (node.kind === "Block" && key === "items") body = { kind: "block", item: inner as Parsed.Item, items: node.items as readonly Parsed.Item[] };
     else if (isBodySlot(node, key, path[at - 1])) body = { kind: "slot", expression: inner as Parsed.Expr };
     inner = node;
   }
@@ -133,6 +133,9 @@ export function extractLet(input: ExtractLetInput): ExtractLet | undefined {
     body = { kind: "slot", expression: value };
   }
   const statement = body.kind === "block" ? body.item : body.expression;
+  // A block written on its head's line, as a one-line loop body is, opens lines like a body that is not a block.
+  const before = file.text.slice(file.text.lastIndexOf("\n", statement.span.start.offset - 1) + 1, statement.span.start.offset);
+  const oneLine = body.kind === "block" && body.items.length === 1 && before.trim() !== "";
 
   // What runs before it in its statement.
   const earlier = effectsBefore(statement, selected.start);
@@ -142,6 +145,13 @@ export function extractLet(input: ExtractLetInput): ExtractLet | undefined {
     return {
       title,
       disabled: `\`${assigned}\` is assigned before it in its statement, so the \`let\` would read it too early.`,
+    };
+  }
+  const overwritten = effects.assigns?.find((name) => earlier.read.has(name));
+  if (overwritten !== undefined) {
+    return {
+      title,
+      disabled: `It assigns \`${overwritten}\`, which is read before it in its statement, so the \`let\` would assign it too early.`,
     };
   }
   if (effects.impure || effects.fails) {
@@ -174,7 +184,8 @@ export function extractLet(input: ExtractLetInput): ExtractLet | undefined {
     const head = `let ${name}${typed ? `: ${annotation}` : ""} = `;
     const written = layouts(file, parsed, {
       statement,
-      wraps: body.kind === "slot",
+      wraps: body.kind === "slot" || oneLine,
+      opens: body.kind === "slot",
       selection: { start: selected.start, end: selected.end },
       named: { start: named.span.start.offset, end: endOf(file, parsed, named, selected.end) },
       head,
@@ -277,14 +288,18 @@ function isBodySlot(node: Record<string, unknown>, key: string, outer: Step | un
 
 /**
  * Why the selection cannot be named before its statement, judged at one step
- * out from it: what holds it stands in `key` of `node`.
+ * out from it: `inner`, which holds it, stands in `key` of `node`.
  */
-function refusalAt(node: Record<string, unknown>, key: string, effects: Effects): string | undefined {
+function refusalAt(node: Record<string, unknown>, key: string, inner: object, effects: Effects): string | undefined {
   if (node.kind === "Binary" && key === "right") {
     const operator = node.operator === "And" ? "and" : node.operator === "Or" ? "or" : node.operator === "Implies" ? "implies" : undefined;
     if (operator !== undefined) {
       return `It runs only where the left side of \`${operator}\` does not settle the answer, and a \`let\` would run it every time. Write the \`${operator}\` as an \`if\` first.`;
     }
+  }
+  // A chain's third and later operands run only where the comparisons before them hold.
+  if (node.kind === "Comparison" && key === "operands" && (node.operands as readonly object[]).indexOf(inner) >= 2) {
+    return "It runs only where the comparisons before it in the chain hold, and a `let` would run it every time.";
   }
   if (node.kind === "While" && key === "condition") {
     return "It is part of a `while` head, which runs before every pass, and a `let` would run it once.";
@@ -304,22 +319,26 @@ function refusalAt(node: Record<string, unknown>, key: string, effects: Effects)
 interface Effects {
   readonly impure: boolean;
   readonly fails: boolean;
+  /** The `var`s it assigns. */
+  readonly assigns?: readonly string[];
 }
 
 /** What an expression's own evaluation does: what the marks it writes say, outside the lambdas it builds. */
 function effectsOf(expression: Parsed.Expr): Effects {
   let impure = false;
   let fails = false;
+  const assigns: string[] = [];
   visitEvaluated(expression, (node) => {
     const effect = effectOf(node);
     impure ||= effect.impure;
     fails ||= effect.fails;
+    if (effect.assigns !== undefined) assigns.push(effect.assigns);
   });
-  return { impure, fails };
+  return { impure, fails, assigns };
 }
 
 /** One node's own effect: its mark, an `assert`'s failure, an assignment's write. */
-function effectOf(node: Record<string, unknown>): Effects & { readonly assigns?: string } {
+function effectOf(node: Record<string, unknown>): { readonly impure: boolean; readonly fails: boolean; readonly assigns?: string } {
   if (node.kind === "Call" || node.kind === "PatternConstruction" || (node.kind === "Binary" && node.operator === "Pipe")) {
     const mark = node.mark as Parsed.CallMark | undefined;
     const reading = node.reading === true;
@@ -345,11 +364,14 @@ function effectsBefore(statement: object, start: number): {
   readonly fails?: Source.Span;
   readonly assigning?: Source.Span;
   readonly assigned: readonly string[];
+  /** The names read before it. */
+  readonly read: ReadonlySet<string>;
 } {
   let impure: Source.Span | undefined;
   let fails: Source.Span | undefined;
   let assigning: Source.Span | undefined;
   const assigned: string[] = [];
+  const read = new Set<string>();
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) return value.forEach(visit);
     if (value === null || typeof value !== "object") return;
@@ -365,6 +387,7 @@ function effectsBefore(statement: object, start: number): {
         assigning ??= span;
         assigned.push(effect.assigns);
       }
+      if (node.kind === "Name") read.add((node.name as Parsed.Name).text);
     }
     for (const key of Object.keys(node)) if (key !== "span" && !key.endsWith("Span")) visit(node[key]);
   };
@@ -374,6 +397,7 @@ function effectsBefore(statement: object, start: number): {
     ...(fails === undefined ? {} : { fails }),
     ...(assigning === undefined ? {} : { assigning }),
     assigned,
+    read,
   };
 }
 
@@ -442,8 +466,10 @@ function freshName(parsed: Parsed.Module): string {
 interface Layout {
   /** The statement the `let` goes above, or the body it opens. */
   readonly statement: { readonly span: Source.Span };
-  /** Whether the body is an expression that becomes a block, rather than a block's statement. */
+  /** Whether the `let` opens lines below the line the body began on, rather than going above a statement that starts its line or after a `;`. */
   readonly wraps: boolean;
+  /** Whether the body is an expression that becomes a block, rather than a block's statement. */
+  readonly opens: boolean;
   /** The text the name replaces. */
   readonly selection: { readonly start: number; readonly end: number };
   /** The text the `let` names: the selection, without parentheses around it. */
@@ -656,11 +682,11 @@ function readsNamed(
   if (letItem === undefined || block === undefined || name === undefined) return false;
   const others = block.items.filter((each) => each !== letItem);
   const opened = others[0];
-  if (layout.wraps && (block.items[0] !== letItem || others.length !== 1 || opened?.kind !== "ExprItem")) return false;
+  if (layout.opens && (block.items[0] !== letItem || others.length !== 1 || opened?.kind !== "ExprItem")) return false;
   const restored = substituted(
     edited,
     new Map<object, unknown>([
-      [block, layout.wraps && opened?.kind === "ExprItem" ? opened.expression : { ...block, items: others }],
+      [block, layout.opens && opened?.kind === "ExprItem" ? opened.expression : { ...block, items: others }],
       [name, letItem.value],
     ]),
   );

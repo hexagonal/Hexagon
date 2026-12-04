@@ -821,7 +821,8 @@ export let report(net: Int, rate: Int): String =
 **The innermost body.** A block's statements are a body, and so are a
 function's or lambda's body, an `if`'s branches, a `match` or `try` arm's body,
 a loop's body, and the body of `try`, `attempt` and `assume`. A body that is
-not a block becomes one, the `let` its first line, one indentation step in
+not a block becomes one, as does a block written on its head's line (`for x
+in xs do ignore(x * 2)`), the `let` its first line, one indentation step in
 from the line the body began on; what followed the body on that line stays
 after it where that parses, and goes on a line of its own below where it does
 not (an `if`'s `else`). An expression over several lines keeps its shape,
@@ -835,13 +836,16 @@ its comments with it.
   write the operator as an `if` first.
 - A `while` head runs before every pass, and a `when` guard only where its
   arm's pattern matches: both refused.
+- A comparison chain's third and later operands run only where the
+  comparisons before them hold: refused.
 - An expression that is impure or may fail, read from the marks its calls
   wear, moves only where nothing before it in its statement is impure, may
   fail, or assigns a `var` it reads; a lambda before it runs only when called,
   so it does not count. Where a `match`'s `catch` guards it, it is refused,
   since the `let` would run it outside.
 - Any expression is refused where something before it in its statement
-  assigns a `var` it reads, which it would read too early.
+  assigns a `var` it reads, which it would read too early. One that assigns a
+  `var` is refused where the `var` is read before it in its statement.
 - An `assert` reports its condition's text, which would read as the new
   name, so its condition is refused too.
 

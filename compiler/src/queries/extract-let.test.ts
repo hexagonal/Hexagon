@@ -120,6 +120,18 @@ describe("Extract into a `let`", () => {
     ));
   });
 
+  test("a loop's body on its head's line opens lines too", () => {
+    expect(extracted(program(
+      "export let g(xs: Vector(Int)): Unit =",
+      "    for x in xs do ignore(‸x * 2‸)",
+    ))).toBe(program(
+      "export let g(xs: Vector(Int)): Unit =",
+      "    for x in xs do",
+      "        let extracted = x * 2",
+      "        ignore(extracted)",
+    ));
+  });
+
   test("a string's hole, its statement above", () => {
     expect(extracted(program("export let s(a: Int): String = \"n: ${‸a + 1‸}\""))).toBe(program(
       "export let s(a: Int): String =",
@@ -259,6 +271,26 @@ describe("Extract into a `let`, when the expression runs", () => {
       "    let y = (() => 1, extracted)",
       "    y",
     ));
+  });
+
+  test("refused after the first comparison of a chain, which runs the rest only where it holds", () => {
+    expect(extracted(program(...WORLD, "export let g(a: Int, b: Int, c: Int): Bool = a < b < ‸f^(c)‸"))).toBe(
+      "refused: It runs only where the comparisons before it in the chain hold, and a `let` would run it every time.",
+    );
+    expect(extracted(program("export let g(a: Int, b: Int, c: Int): Bool = a < ‸b * 2‸ < c"))).toBe(program(
+      "export let g(a: Int, b: Int, c: Int): Bool =",
+      "    let extracted = b * 2",
+      "    a < extracted < c",
+    ));
+  });
+
+  test("refused where it assigns a `var` read before it in its statement", () => {
+    expect(extracted(program(
+      "export let g(a: Int): (Int, Unit) =",
+      "    var x = a",
+      "    let y = (x * 3, ‸if a > 0 then x := 2 else ()‸)",
+      "    y",
+    ))).toBe("refused: It assigns `x`, which is read before it in its statement, so the `let` would assign it too early.");
   });
 
   test("refused where a `var` it reads is assigned before it in its statement", () => {
