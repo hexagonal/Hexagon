@@ -88,6 +88,21 @@ describe("code actions", () => {
     ]);
   });
 
+  test("extracts a selected expression into a function when the dev asks, its name one stand-in", () => {
+    const analysis = new PlaygroundAnalysis();
+    const source = MAIN + "export let f(a: Int): Int = a * 2 + 1\n";
+    const start = source.indexOf("a * 2");
+    const range = { startOffset: start, endOffset: start + "a * 2".length };
+
+    const extract = analysis.codeActions(source, range, true).find(({ title }) => title === "Extract into a function");
+    expect(applied(source, extract?.edits ?? [])).toBe(
+      MAIN + "let extracted(a) = a * 2\n\nexport let f(a: Int): Int = extracted(a) + 1\n",
+    );
+    expect(extract?.edits.map(({ snippet }) => snippet?.text)).toEqual([
+      "let ${1:extracted}(a) = a * 2\n\nexport let f(a: Int): Int = ${1:extracted}(a)$0",
+    ]);
+  });
+
   test("a fill's edit carries its snippet, in buffer offsets, selecting each `Debug.todo`", () => {
     const analysis = new PlaygroundAnalysis();
     const source = MAIN + "export union Shape = Circle(r: Float) | Square(s: Float)\n" +
