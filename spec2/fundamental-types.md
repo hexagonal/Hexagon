@@ -2,6 +2,18 @@
 
 The fundamental types describe values that have the same meaning on every target. Their definitions say what a program can observe. A backend chooses how to store them subject to the guarantees below.
 
+Every type in this chapter honours [`Eq` and `Same`](values.md#identity-equality-and-sharing). For two values of the same type, the following table specifies exactly when `same` returns `True`. Equality agrees with sameness except for `Dec` and `Float`.
+
+| Type | Condition for sameness |
+| --- | --- |
+| `Bool` | Both values have the same constructor. |
+| `Unit` | Always. Both values are `()`. |
+| `Nat`, `Int`, `Rat` | Both values denote the same number. |
+| `Dec` | Both the coefficient and the number of places agree. |
+| `Float` | Both are NaNs, both are infinities of the same sign, or both are equal finite numbers with the same sign. Positive and negative zero are distinct. |
+| `Char` | Both values denote the same Unicode scalar value. |
+| `String` | Both contain the same sequence of Unicode scalar values. |
+
 ## Bool
 
 `Bool` is a union with two constructors, `False` and `True`, in that order. They compare as `False < True`. A condition requires a `Bool`. A number or a collection needs an explicit test, such as `n != 0`.

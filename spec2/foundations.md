@@ -69,6 +69,20 @@ Declaring a constraint instance commits its author to the laws of the constraint
 
 **Algebraic equality alone never authorises a compiler rewrite.** A law establishes equality under the algebra's equality relation. A transformation must also preserve [observable behaviour](values.md#observable-behaviour), including any distinctions the equality relation ignores.
 
+### Operations on complete products
+
+For fixed inputs and a fixed complete product type, learning more about the product's shape must preserve the observable behaviour of every operation on the whole product. Selecting a record field or tuple position establishes that the component exists. A constraint on the whole product still applies to its complete type, including components the function never selects.
+
+```hexagon
+let check(p, q) = (p.name, p == q, same(p, q))
+
+let a = { name = "Ada", balance = 5.0 }
+let b = { name = "Ada", balance = 5.00 }
+let c = { name = "Ada", balance = 6.0 }
+```
+
+Both comparisons must account for `balance`. The call `check(a, b)` returns `("Ada", True, False)` because [decimal equality and sameness](fundamental-types.md#decimals) differ on retained places. The call `check(a, c)` returns `("Ada", False, False)`. Removing `p.name` from the result must leave both comparison results unchanged.
+
 ## One interpretation
 
 Hexagon permits specified implicit conversions, including exact widening under Friendly Algebras. A programmer can add an integer to a decimal without writing a conversion. No such rule silently approximates the integer as a `Float`.
