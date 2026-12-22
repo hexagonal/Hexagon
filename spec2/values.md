@@ -71,23 +71,58 @@ Every call starts with its own `result`. No caller can observe its updates. This
 
 Ordinary values have no observable allocation identity. An implementation can copy a value or share its storage. An explicit identifier is data. A capability, such as a handle to an open file, can have identity that its operations reveal. Selecting an existing handle can be pure even when opening or using it is impure.
 
-Two different questions arise when comparing values of the same type.
+Each type determines what constitutes one abstract value, whether or not it honours `Same`. The abstract value of a tuple, record or union consists of its constructor, where applicable, and the abstract values of all its components, including private fields. For other types, the language or standard library specification defines the abstract value. The specification of a built-in or trusted standard library type may define its abstract value differently, even if its implementation uses a record or union.
 
-| Constraint | Question |
+Both comparisons below take two values of the same type.
+
+| Constraint | Result is `True` exactly when |
 | --- | --- |
-| `Eq` | Are the values equal according to the type's equality relation? |
-| `Same` | Does the type guarantee that the two values are interchangeable in pure computations? |
+| `Eq` (`x == y`) | The type's domain equality relates `x` and `y`. |
+| `Same` (`same(x, y)`) | `x` and `y` denote the same abstract value of the type. |
 
-For values `x` and `y` of a type that honours `Same`, the following implications must hold for every well-typed pure computation `f` on that type.
+`Same` requires `Eq`. For every pair of values of a type that honours `Same`, `same` is pure and must return normally. Sameness is reflexive, symmetric and transitive. In particular, `same(x, x)` is always `True`.
 
-```text
-same(x, y)  ⇒  x == y
-same(x, y)  ⇒  outcome(f(x)) ≡ outcome(f(y))
-```
+If `same(x, y)` is `True`, then `x == y` must be `True`. On such a type, a handwritten `Eq` must therefore be reflexive. For every value `x`, `x == x` must return `True`.
 
-Hold the type arguments, constraint implementations, captured values and other inputs fixed. The outcomes must agree on normal return, expected exception, fault or nontermination. Returned values and exception or fault payloads must agree in all observable respects. This law uses production behaviour and requires no equality operation on the result type.
+Equality need not imply sameness. For example, `1.0 == 1.00` is `True`, but `same(1.0, 1.00)` is `False` because the [retained decimal places](fundamental-types.md#decimals) differ.
 
-Neither implication requires its converse. A negative answer supplies no guarantee of interchangeability. For example, `1.0` and `1.00` are numerically equal, yet a function that returns their number of decimal places distinguishes them.
+### Substitution
+
+If `same(x, y)` is `True`, substituting the value `y` for the value `x` in any well-typed computation must preserve its [observable behaviour](#observable-behaviour) in production. Hold the type arguments, constraint implementations, captured values, other inputs, initial state and responses from the outside world fixed.
+
+This law covers private code and computations that interact with the world. Foreign operations exposed to Hexagon must respect it too. It applies to all subsequent uses of results and exception or fault payloads, even when their types have no comparison operation.
+
+A built-in type or trusted standard library type may have multiple storage representations of the same abstract value. Its implementation may inspect and manipulate those representations. Every operation on the abstract type must respect the substitution law.
+
+If `same(x, y)` is `False`, a computation can distinguish the values. With `x` held fixed, `z => same(x, z)` returns `True` for `x` and `False` for `y`.
+
+The law applies to values already obtained. It gives no permission to skip or reorder the computations that produce them.
+
+### Derivation
+
+`Same` is a closed constraint. Only the compiler and trusted standard library code may supply its implementation. User code cannot implement or override `same`.
+
+Derivation requires `Eq` for the complete type and `Same` for every component type. A handwritten `Eq` is permitted. The compiler derives `Same` automatically for eligible tuples and structural records. Nominal records and unions, including opaque types, require explicit opt-in. Only the module that declares the type may request derivation.
+
+For union values with different constructors, a derived comparison returns `False`. In all other cases it returns `True` exactly when every corresponding component compares the same using its own `Same` instance. Match tuple components by position and record fields by name. The comparison includes private fields and is independent of the enclosing type's `Eq` implementation.
+
+Derived comparison terminates because each recursive step descends into a smaller part of a finite value and each leaf comparison terminates.
+
+For example, two invoices can compare equal by invoice number while a different private revision makes `same` return `False`. Deriving `Same` makes this distinction observable even without a revision accessor. Adding or changing a private field can therefore change the answers clients receive from `same`.
+
+### Built-in values and collections
+
+The [fundamental types](fundamental-types.md) specify the data that determine their sameness. For `Vector` and `Set`, sameness requires `Same` on the element type. For `Map`, it requires `Same` on both key and value types. Two collections compare the same exactly when their lengths agree and all corresponding entries compare the same componentwise.
+
+| Collection | Entries in comparison order |
+| --- | --- |
+| `Vector` | Elements in position order |
+| `Set` | Stored elements in ascending order |
+| `Map` | Each stored key and its associated value, in ascending key order |
+
+Two sets retaining `1.0` and `1.00` respectively as their sole elements compare equal by membership but differ under `Same`. Rebalancing a tree without changing the stored entries cannot affect either comparison.
+
+Functions, lazy sequences, capabilities and arbitrary foreign values have no general `Same` instance.
 
 ## Optimisation and memoization
 
@@ -102,6 +137,15 @@ An implementation may share a pure computation only when it preserves the observ
 3. On a miss, invoke the body. Save a normal result for subsequent calls. A returned `None` is a normal result.
 
 A fault propagates without recording an answer for that invocation. An unfinished calculation supplies no cache entry. Re-entering it follows the ordinary call rules and introduces no fault of its own.
+
+The argument of the memoized function is the entire cache key. A caller can select the data needed for a calculation before calling it. Suppose `Route.stops` returns a `Vector(String)` and `planForStops` is a pure function of that vector with no expected failure.
+
+```hexagon
+let cachedPlan = Function.memoize(planForStops)
+let plan(route) = cachedPlan(Route.stops(route))
+```
+
+Each call to `plan` evaluates `Route.stops(route)`, including on a cache hit. Once a plan has been saved, another route with the same stops in the same order reuses it. The `Same` requirement applies to the vector. Neither the route nor the result needs that constraint.
 
 ### Sequences
 
