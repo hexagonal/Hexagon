@@ -6,6 +6,10 @@ These examples explain limits on the rules in the [proof index](README.md). They
 
 Two customers can both be called Ada and have different balances. Selecting the name before comparing the customers must leave the balance in the comparison. A projection onto the name alone would be appropriate if the programmer explicitly requested that smaller value. See [complete product evidence](Foundations/Evidence.lean).
 
+### Letting authors write `same`
+
+Private code can read every field. Suppose an author's `same` ignores a private index. Rebuilding the index can change its height without changing the entries. A memoized function that reads the height could then return the old height for the rebuilt index. To prevent such omissions, the compiler derives `same` for user-defined types and includes every field. See [derived comparison](Values/Derived.lean).
+
 ### Memoizing by a partial key
 
 Two routes have the same stops and different drivers. A cache indexed by stops that gives the body the entire route can return the first driver's name for the second route. A projected key works when the body receives only that key. A more permissive scheme would need a way to guarantee that every outcome depends only on the key. See [the two-call condition](Values/Content.lean) and [the key-only simulation](Values/Memoization.lean).
