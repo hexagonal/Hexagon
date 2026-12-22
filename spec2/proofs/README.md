@@ -14,7 +14,7 @@ When a rule or a definition changes, review its evidence in the same change. Che
 
 ## [Language foundations](../foundations.md)
 
-The inference model starts with a finite system of first-order equations and directed matches for one pure definition. [Terms](Foundations/Terms.lean) and [Unifier](Foundations/Unifier.lean) supply the terminating solver. Only atoms fixed independently by the ordinary equations are candidates for conversion. All remaining variables can be generalised. These results leave generic call grouping, effects, local generalisation and defaulting open.
+The call inference model starts with a finite system of first-order equations and directed matches for one pure definition. [Terms](Foundations/Terms.lean) and [Unifier](Foundations/Unifier.lean) supply the terminating solver. Only atoms fixed independently by the ordinary equations are candidates for conversion. All remaining variables can be generalised. This model omits generic call grouping and effects. The separate studies below address local generalisation and defaulting.
 
 | Module | Specification | Theorems | Evidence and limits |
 | --- | --- | --- | --- |
@@ -23,6 +23,50 @@ The inference model starts with a finite system of first-order equations and dir
 | [Annotation](Foundations/Annotation.lean) | Adding an annotation that establishes such a conversion can therefore change the principal scheme. | `Annotation.changed` `Annotation.restricts` `Annotation.polymorphic` | Separates compatible additional equations from annotations that enable a new conversion. |
 | [Bounds](Foundations/Bounds.lean) | No single choice of `a` in the original scheme gives this type. | `Bounds.noOrdinaryScheme` | Even the union of the open and scalar-annotated possibilities cannot be expressed by one ordinary unconstrained scheme in the model. |
 | [Evidence](Foundations/Evidence.lean) | For fixed inputs and a fixed complete product type, learning more about the product's shape must preserve the observable behaviour of every operation on the whole product. | `ProductStudy.stable` `ProductStudy.recover` | Reassembling components in the complete order preserves the selected evidence, assuming consistent implementations. No choice of remainder syntax is needed. |
+
+The export check starts after ordinary unification. Its inputs distinguish fixed types, candidate parameters of an immutable binding, and variables that would occur in the published interface.
+
+| Module | Specification | Theorems | Evidence and limits |
+| --- | --- | --- | --- |
+| [Exports](Foundations/Exports.lean) | Every variable in an exported type must be generalised, fixed or determined by the exported parameters. | `ExportCheck.requiresFunction` `ExportCheck.closure` `ExportCheck.unique` `ExportCheck.noEscape` | Eligibility filters the roots before following dependencies. Agreement at those roots forces agreement throughout an accepted interface. An ineligible free variable with no defining dependency cannot escape. Assumes correct classification of the binding, its variables and its dependencies. |
+
+### Generalisation and signatures
+
+These studies start from the equations, variance and binding classification at the current boundary. A shared type can still be unknown. For an interpretation to wait, the facts already available must force its deciding types to agree across uses. The tuple model below treats a retained arity separately.
+
+| Module | Specification | Theorems | Evidence and limits |
+| --- | --- | --- | --- |
+| [Sharing](Foundations/Sharing.lean) | The direction in which an equation was solved has no significance. | `Authority.Sharing.criterion` `Authority.Sharing.invariant` `Authority.Sharing.nested` | Agreement on a solved environment characterises determination for first-order equations. Includes a fresh payload unified into an enclosing parameter. |
+| [Controllers](Foundations/Choices/Controllers.lean) | Before generalising a variable, settle every choice that depends on it. | `Cuts.exactTest` `Cuts.once` `Cuts.computedDomain` | The shared variables and directed dependencies determine exactly which input types must agree in this model. Any deterministic decision on those inputs agrees across uses. Extracting the dependencies is assumed. |
+| [FieldsAtCut](Foundations/Choices/FieldsAtCut.lean) | A function expression introduces parameters but no additional generalisation boundary. | `Cuts.Read.inlineCall` `Cuts.Read.three` `Cuts.Read.oneFamily` | Checks the equations of the inline call, the computed binding and the finished binding under the specified placement of boundaries. No translation from source syntax. |
+| [General](Foundations/Eligibility/General.lean) | A variable that fails the test in any of these types stays shared. | `Eligibility.safety` `Eligibility.ordinary` | In a principal solution with well-formed variance markers, every prohibited occurrence after resolution is protected by the earlier scan. |
+| [Facts](Foundations/Eligibility/Facts.lean) | For generalisation eligibility, establishing the tuple's length earlier can allow more uses of the binding and never fewer, provided the operations and type relationships are unchanged. | `Facts.safe` `Facts.uses` | Later equations and appends may refer to shared types and fresh variables. On accepted graphs, uses respect the final variance restrictions. This compares fixed typing facts, without changing operations. |
+| [Boundary](Foundations/Eligibility/Boundary.lean) | Include any known prefix of the result. | `Eligibility.Boundary.order` `Eligibility.Boundary.noLoss` `Eligibility.Boundary.exactCost` | Inspected roots are insensitive to order and duplication. Compares the retained restrictions with those of the completed result in the model. |
+| [Counterexample](Foundations/Eligibility/Counterexample.lean) | Start each test in a positive position. | `Eligibility.Counterexample.both` `Eligibility.Counterexample.rejected` | A consumer can put a negative occurrence into an append result. Inspecting only the binding and new component admits incompatible uses in this example. |
+| [Headers](Foundations/Signatures/Headers.lean) | Each name has one [kind](../products.md#complete-types-and-remainders) throughout the signature. | `Short.sameKind` `Short.complete` `Short.whole` | For well-formed headers, the arguments, result and enclosing bindings determine each complete requirement. Kind checks distinguish ordinary types and the two remainders. |
+| [Signature](Foundations/Signatures/Signature.lean) | The order in which names first appear has no effect on instantiation. | `Short.Print.fullRound` `Short.Print.explicitToShort` `Short.Print.reject` | A token model reconstructs a fully written header and its instances up to binder permutation. It models single constraints per entry and assumes fresh, correctly classified names. |
+| [Ordinary](Foundations/Signatures/Ordinary.lean) | Each applies independently. | `Authority.Ordinary.grouped` `Authority.Ordinary.nonempty` `Authority.Ordinary.impossible` | Expands grouped entries on typed syntax. Checks scope, ground subjects and the obstruction from a required function field under structural equality. |
+| [Group](Foundations/Signatures/Group.lean) | Combining partial information from separate entry points is insufficient. | `Authority.Group.identity` `Authority.Group.receivesIff` `Authority.Group.splitFails` | Checks explicit name sharing and recovery at one member of a group after lexical binding. |
+| [Calls](Foundations/Signatures/Calls.lean) | Include obligations needed by its body and those passed on through monomorphic calls, transitively. | `Authority.Calls.propagation` `Authority.Calls.component` `Authority.Calls.insufficient` | Computes the closure of calls carrying a given unresolved obligation. Assumes a known call graph and independently established evidence. |
+| [Examples](Foundations/Signatures/Examples.lean) | Reject a bare entry such as `a` or `...r`, even if the signature uses that name. | `Short.Examples.sameDataScheme` | The recovered binders give the same instances for the complete-record example. An executable token test rejects the redundant bare entries. |
+| [Limits](Foundations/Signatures/Limits.lean) | A compiler printing a signature must choose names that preserve its bindings in the destination scope. | `Short.Tests.captureRisk` `Short.Tests.ghostRisk` `Short.Tests.impliedNo` | Witnesses accidental capture and a requirement with no determining parameter. A field in the subject of a requirement implies its exclusion on the same remainder. |
+
+### Local defaults
+
+The defaulting model starts after ordinary solving and instance selection. It uses uniform instance recipes, products in a specified traversal order and a typed core with finite recursion bounds. The semantic argument assumes that generic operations respect their declared interfaces. The models do not check arbitrary foreign implementations.
+
+| Module | Specification | Theorems | Evidence and limits |
+| --- | --- | --- | --- |
+| [Fundamental](Foundations/Defaults/Fundamental.lean) | Generic code can use its arguments and the operations supplied by its interface. | `Param.fundamental` `Param.closedTerm` | Related inputs give related executions for each typed term, build mode and compatible recursion bound. The syntax has one abstract type and a fixed set of primitives. |
+| [Consumer](Foundations/Defaults/Consumer.lean) | A direct parameter qualifies, as does a mandatory component reached through tuple positions or record fields. | `Consumer.noValue` `Consumer.anyInstance` `Consumer.invisible` | A mandatory hidden input cannot be supplied under the empty relation. This suffices to relate arbitrary consuming operations in the core. |
+| [Resolve](Foundations/Defaults/Resolve.lean) | Resolve each requirement through the selected instances, including structural derivation, until the remaining requirements on the variable are known. | `LocalDefaults.residual` `LocalDefaults.exactCallers` | For accepted plans the substituted goals admit exactly the modelled callers. The instance database and the flattened member lists are inputs. |
+| [Visibility](Foundations/Defaults/Visibility.lean) | Check every inherited member as well as every directly declared member. | `LocalDefaults.allConsume` `LocalDefaults.invisible` `LocalDefaults.many` | All residual members pass the consumer test. The single-slot result concerns typed bodies. Composition for several slots assumes uniformity at intermediate assignments. |
+| [Boundary](Foundations/Defaults/Boundary.lean) | Keep a determined variable even if its only remaining use is in a constraint. | `LocalDefaults.determinedFixed` `LocalDefaults.interface` `LocalDefaults.orderIndependent` `LocalDefaults.waitUses` | Checks forward dependency closure, eligibility and postponement of unsettled obligations. Requires correctly supplied roots, outstanding uses and arithmetic exclusions. |
+| [Sharing](Foundations/Defaults/Sharing.lean) | Evaluate the binding once, including when distinct uses instantiate an eligible variable differently. | `LocalDefaults.Sharing.share` `LocalDefaults.Sharing.deferred` | The two related views of one computed result preserve the producer trace in the typed core. Finished function bodies run on application. |
+| [Products](Foundations/Defaults/Products.lean) | Retain each outstanding [whole-product requirement](../products.md#requirements-on-complete-products) with the substitution applied. | `LocalDefaults.retain` `LocalDefaults.exclusions` `LocalDefaults.wholeSettings` `LocalDefaults.productRun` | Tracks the complete subject, row restrictions and ordered observers. Checks absent optional payloads directly. The general producer must supply related values. |
+| [Examples](Foundations/Defaults/Examples.lean) | An instance requiring a constraint with the `label` member above fails it. | `LocalDefaults.Examples.safeBox` `LocalDefaults.Examples.inheritedLeak` `LocalDefaults.Examples.nested` | Distinguishes consuming requirements from members that can inspect an empty container. Includes a nested absent payload. |
+| [ExportReview](Foundations/Defaults/ExportReview.lean) | Apply the same check to its requirements. | `LocalDefaults.Publication.checkFirst` | The composed example checks both the published type and its goals against export eligibility. Includes positive and negative checks for shared results. |
+| [Limits](Foundations/Defaults/Limits.lean) | It cannot inspect a hidden type argument or distinguish implementations by the identity or storage of their evidence. | `Limits.untrusted` `Limits.observableZero` `Limits.named` `Limits.diagnostic` | Counterexamples involving foreign behaviour, a supplied zero, a container label and a diagnostic. A polymorphic signature alone cannot ensure uniformity. |
 
 ## [Values, evaluation and purity](../values.md)
 
@@ -45,6 +89,8 @@ Execution uses finite command trees, ordered events, one mutable cell and an exp
 | [Memoization](Values/Memoization.lean) | A fault propagates without recording an answer for that invocation. | `Joint.one` | An unsuccessful call preserves the valid table, including when computing the key fails. |
 | [Caching](Values/Caching.lean) | For every finite number of pulls, the memoized sequence must preserve the source's production behaviour, including the elements, end position, faults and divergence. | `Caching.everyPrefix` | Assumes sound internal cursor matching. No public sequence comparison is required. |
 | [Caching](Values/Caching.lean) | The second call skips the body. | `Caching.explicitHit` | A successful miss followed by a hit produces one diagnostic line in the example. |
+| [GenericState](Values/GenericState.lean) | A local `var` holds one value at a time. | `Param.Local.uniform` `Param.Local.empty` | Related runs with a monomorphic cell preserve the state relation under bounded loops and handlers. The cell cannot escape from the model. |
+| [GenericCache](Values/GenericCache.lean) | A fault propagates without recording an answer for that invocation. | `Param.Cache.miss` `Param.Cache.historyLaw` `Param.Cache.absent` | Relates two finite call histories with compatible keys and bodies, including failures and absent optional keys. Assumes a private cache without re-entry. |
 
 ## [Fundamental types](../fundamental-types.md)
 
@@ -72,3 +118,39 @@ The exact models use unbounded integers. Fractions with positive denominators re
 | [Precision](Fundamental/Precision.lean) | For example, `9007199254740993f` rounds to `9007199254740992f`. | `Powers.firstLoss` | The two neighbours are representable and the midpoint is not. This significand model does not implement tie-breaking or IEEE arithmetic. |
 | [Scalars](Fundamental/Scalars.lean) | A `String` is a finite ordered collection of `Char` values. | `TextModel.elements` `TextModel.inverse` `TextModel.both` | Scalar lists round-trip using UTF-8 and UTF-16 and preserve concatenation. Assumes well-formed encodings. |
 | [Scalars](Fundamental/Scalars.lean) | Inside a string, U+FEFF is an ordinary element, including at the beginning. | `TextModel.incompatible` | A decoder cannot both preserve every scalar and always strip a leading U+FEFF. |
+
+## [Products](../products.md)
+
+| Module | Specification | Theorems | Evidence and limits |
+| --- | --- | --- | --- |
+| [ProductEvidence](Products/ProductEvidence.lean) | Learning about one component does not restrict the operation to the components known so far. | `ProductEvidence.sameData` `ProductEvidence.compareAdded` `ProductEvidence.insertAtCut` `ProductEvidence.cannotFuse` | Pointwise evidence after removal and insertion and the order of a finite scan. Assumes the complete field order. |
+| [Order](Products/Order.lean) | The old comparison result and the added field's comparison result alone cannot determine the new answer. | `Order.cannotFuse` `Order.byDeclaration` `Order.byName` | A counterexample with ordinary ordering results and a separate example in which traversal order determines whether a fault is reached. |
+
+## [Tuples](../tuples.md)
+
+The append solver operates on well-kinded finite tuple spines and ordinary first-order equations. It can reject an unresolved arity even when some possible length would work. Its principal solutions concern the collected equations. These results do not establish principal inference for the entire source language.
+
+| Module | Specification | Theorems | Evidence and limits |
+| --- | --- | --- | --- |
+| [Network](Tuples/Append/Network.lean) | Discharge the relation and resume ordinary solving. | `AppendModel.Net.step` `AppendModel.Net.settleStep` | Replacing a ready occurrence with component equations preserves solutions and the remaining arity test, from either end. |
+| [Solve](Tuples/Append/Solve.lean) | Continue until no further relation can be discharged. | `AppendModel.Net.decision` `AppendModel.Net.order` | The terminating solver accepts exactly the consistent systems whose arities are forced by the model. Does not compare diagnostics. |
+| [Orders](Tuples/Append/Orders.lean) | Solve the ordinary equations, including those contributed by annotations, patterns and the uses of shared types. | `AppendModel.Orders.reorder` `AppendModel.Orders.fixedAcrossOrders` | Permuting the given equations or jobs preserves acceptance and, on success, which types are determined by the shared environment. |
+| [Instances](Tuples/Append/Instances.lean) | Keep the original obligation, even for an unused binding. | `AppendModel.Instances.existsPrincipal` `AppendModel.Instances.allUses` | With a principal answer, solving the original and copies with fixed shared roots gives exactly the permitted instances, even with no uses. |
+| [Stage](Tuples/Append/Stage.lean) | Either pair pattern establishes the same one-tuple input for both calls. | `AppendModel.Stage.incremental` `AppendModel.Stage.reportExact` | Additional equations can be solved against a discharged principal answer. Models one pair pattern in the two-call example. |
+| [Mark](Tuples/Append/Mark.lean) | Every call must agree on the complete input type. | `Cuts.Mark.share` `Cuts.Mark.missing` `Cuts.Mark.exactCalls` `Cuts.Mark.principal` `Cuts.Mark.forcedOutput` | For appends sharing one input, an exact input equation reduces all uses to ordinary equations. The fixed payload forces a common result. |
+| [Mixed](Tuples/Append/Mixed.lean) | The payload of `None` occurs only covariantly and can instantiate separately at `Bool` and `String`. | `Cuts.Mixed.pins` `Cuts.Mixed.differentPayloads` `Cuts.Mixed.necessary` `Cuts.Mixed.combine` | An arbitrary family of payload types works on the same input in the example. The combined lemma assumes well-formed accepted width extensions and uses respecting shared roots. |
+| [Arity](Tuples/Append/Arity.lean) | This permission extends transitively when the complete result of one retained append is the input of the next. | `ChainArity.stable` `ChainArity.distinct` | Induction on chains rooted at a shared source proves arity agreement between valid completions. Their component types can differ. |
+| [Chain](Tuples/Append/Chain.lean) | The triple pattern establishes that `one` is a pair and `t` a one-tuple. | `Chain.rooted` `Chain.pattern` | Checks the chain of retained copies and the symbolic input and result components. Executable examples test both directions and failure without an anchor. |
+
+## [Records](../records.md)
+
+These proofs use maps from labels to optional components. Structural edit sequences and visibility checks operate on resolved labels. Nominal representation and module access permissions are inputs.
+
+| Module | Specification | Theorems | Evidence and limits |
+| --- | --- | --- | --- |
+| [Business](Records/Business.lean) | The type `{ name: String, ...r }` requires a `String` field named `name`. | `Business.shared` `Business.uniqueRest` `Business.unchanged` | Splitting a selected field determines the remainder uniquely and editing it leaves the others unchanged. The map model uses abstract labels. |
+| [Edits](Records/Edits.lean) | Removing a field and adding it again permits a different type. | `Edits.compile` `Edits.principal` `Edits.removeAdd` `Edits.twoAdds` | For fixed edit sequences, separates component equations, input conditions and obligations. After choosing the operation, every solution factors through the ordinary unifier. |
+| [Boundary](Records/Boundary.lean) | An inferred signature may omit an exclusion exactly when the remaining visible type information implies it. | `Boundary.exactExport` `Boundary.sufficientIff` `Boundary.decompose` | Computes residual exclusions from visible row occurrences under the stated independence assumptions. |
+| [Hiding](Records/Hiding.lean) | A visible occurrence in a callback type or whole-product requirement counts. | `Hiding.project` `Hiding.exportRule` `Hiding.duplicate` | Eliminates hidden rows constrained only by absences and shows the effect of losing a visible requirement. |
+| [Rows](Records/Rows.lean) | Check visibility separately for each entry point. | `Authority.Rows.requiredIff` `Authority.Rows.exact` `Authority.Rows.extra` | Tracks exclusions over calls passing the same remainder. The sibling example witnesses an otherwise hidden restriction. |
+| [Fields](Records/Fields.lean) | Repeat as equations identify further receivers. | `Authority.Fields.selects` `Authority.Fields.independent` `Authority.Fields.full` `Authority.Fields.oneType` | For collected receiver facts, selection is order-independent and repeated reads from one accessible field table must agree. Building the equivalence classes is assumed. |

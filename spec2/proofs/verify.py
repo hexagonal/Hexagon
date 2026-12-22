@@ -35,8 +35,11 @@ def claims(modules):
         if module not in modules or not scope or not names or not sentence:
             raise SystemExit(f'Incomplete proof index entry: {row}')
         chapter = {'Values': 'values', 'Foundations': 'foundations',
-                   'Fundamental': 'fundamental-types'}[path.split('/')[0]]
-        if sentence not in (ROOT.parent / (chapter + '.md')).read_text():
+                   'Fundamental': 'fundamental-types', 'Products': 'products',
+                   'Tuples': 'tuples', 'Records': 'records'}[path.split('/')[0]]
+        # Resolve links in quotations relative to the chapter directory.
+        quoted = sentence.replace('](../', '](')
+        if quoted not in (ROOT.parent / (chapter + '.md')).read_text():
             raise SystemExit(f'Review changed wording in {chapter}: {sentence}')
         for name in names.split():
             references.append((module, name.strip('`')))
