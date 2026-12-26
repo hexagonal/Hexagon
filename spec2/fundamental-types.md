@@ -8,6 +8,7 @@ Every type in this chapter honours [`Eq` and `Same`](values.md#identity-equality
 | --- | --- |
 | `Bool` | Both values have the same constructor. |
 | `Unit` | Always. Both values are `()`. |
+| `Never` | There are no values to compare. |
 | `Nat`, `Int`, `Rat` | Both values denote the same number. |
 | `Dec` | Both the coefficient and the number of places agree. |
 | `Float` | Both are NaNs, both are infinities of the same sign, or both are equal finite numbers with the same sign. Positive and negative zero are distinct. |
@@ -34,6 +35,12 @@ When evaluated, `b` supplies the result of the first three forms. The last compa
 `Unit` is the empty tuple type. Its only value is `()`. Returning `()` communicates successful completion. The [function arrow](values.md#purity-and-failure) tells the caller whether a computation may interact with the world or raise an expected exception.
 
 The distinction matters inside other types. `Some(())` contains a value. `None` contains none.
+
+## Never
+
+`Never` is the empty [sum](sums.md). It has no values. The pure function `Never.eliminate : Never -> a` evaluates its argument normally. No invocation can receive a value, so its result type is unrestricted. There is no implicit conversion from `Never`. Inference never defaults to it.
+
+`Never` supplies `Eq`, `Ord`, `Show` and `Same`. Each operation can eliminate its input of type `Never`.
 
 ## Exact numbers
 
@@ -84,7 +91,11 @@ For `x = 1.20`, both `x + x` and `2 * x` give `2.40`, whereas `2.0 * x` gives `2
 
 A `Rat` has an `Int` numerator and a strictly positive `Nat` denominator. The two are coprime. Each numerical value has one such pair. Zero is `0/1`.
 
-If the supplied denominator is negative, negate both arguments before reducing the fraction to lowest terms. For example, `Rat.create(6, -8)` represents `-3/4`.
+`Rat.create(n, d)` and `n//d` take an `Int` and a `Nat` in that order. For a nonzero denominator they reduce the pair to lowest terms. Rebuilding the [canonical parts](patterns.md#fraction-patterns) recovers the original rational.
+
+The operands of `//` have those fixed destinations. Evaluate each once, left to right. Powers and prefix negation bind more tightly than `//`. Multiplication and division bind less tightly. Write `1//2 / 1//3`. Reject chained construction such as `1//2//3`.
+
+Display a rational in lowest terms with one slash, including a denominator of one, as in `2/1`. Use `/` for a signed divisor. For example, `6 / (-8)` gives `-3/4`. With no other requirements, `let third = 1 / 3` binds a `Rat`. This default for a stored result does not specialise a generalised division function.
 
 Every finite decimal has an exact rational value. Converting `1.50` gives `3/2` and loses the distinction between `1.50` and `1.5`. The reverse direction can require rounding. No finite decimal represents `1/3`.
 
@@ -100,7 +111,7 @@ For operands of the built-in exact types, in the absence of another arithmetic r
 
 For rational construction and built-in exact division, the compiler must reject a denominator or divisor written as a literal zero. This check applies even in unreachable code. Signs, parentheses and type annotations around the literal do not affect the check. A name or a calculation is never a literal, even when constant folding can determine its value.
 
-If the denominator or divisor evaluates to zero at runtime, the operation raises `DivideByZeroFault`. For example, `Rat.create(1, 0)` is rejected at compile time, whereas `Rat.create(1, 2 - 2)` faults when evaluated. [Floating-point division](#float) follows separate rules.
+If the denominator or divisor evaluates to zero at runtime, the operation raises `DivideByZeroFault`. For example, `Rat.create(1, 0)` is rejected at compile time, whereas `let d: Nat = 0` followed by `Rat.create(1, d)` faults when evaluated. [Floating-point division](#float) follows separate rules.
 
 ### Numerals and widening
 
@@ -115,6 +126,12 @@ The built-in exact types support the following widening of existing scalar value
 | `Dec` | `Rat` | Reduce the coefficient over ten raised to the number of places |
 
 The five widenings from `Nat` and `Int` preserve storage representation on every backend. An existing value can be read at the destination type without rebuilding it. The `Dec` to `Rat` conversion has no such guarantee.
+
+### Widening stored values
+
+Each of the five representation-preserving numeric widenings lifts through any finite nesting of `Option`, `Result`, `Vector` and `Seq`. Preserve the enclosing constructors. Only the success type varies in `Result`. An error retains its original exception. Reuse the stored representation, including a suspended producer, its continuation and any memo table. Creating the view performs no traversal or pull. The producer keeps its original operations and evaluation order.
+
+For example, `Seq(Option(Nat))` can supply `Seq(Option(Dec))`. A stored `Option(Dec)` cannot supply `Option(Rat)`. No other stored type gains this permission from variance or layout. In particular, `Option((Nat, Int))` cannot supply `Option((Int, Int))`.
 
 ## Float
 

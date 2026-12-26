@@ -206,7 +206,7 @@ let storedMark() =
 
 Both functions return `("Ada", True)`. In `inlineMark` the call supplies the arity directly. In `storedMark` the type of `t` is in argument position in the computed function type. It stays shared, so the call settles the original append as well as its instance. Every call must agree on the complete input type. Adding `mark(())` or `mark((True,))` to the same block would fail. Without any information establishing either arity, the original obligation still fails, even if `mark` is unused.
 
-Writing `let mark = t => (t append True)` instead gives a finished function with an independent tuple parameter. Reject this binding before considering its calls.
+Writing `let mark = t => (t append True)` instead gives a finished function with an independent tuple parameter. Reject this binding before considering its calls. The same applies to `let mark = (t => (t append True), 0).1`. Both components are finished, so [the selection is finished](foundations.md#generalisation-and-sharing). The later call cannot supply the missing arity.
 
 ```hexagon
 let tags() =

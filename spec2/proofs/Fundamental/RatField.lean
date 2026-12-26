@@ -146,6 +146,7 @@ def fieldLaws : FieldLaws Canon where
   atZero := (divide_zero _ _).mpr rfl
   invert := inverse
 
+-- Internal signed quotient for division of two integers.
 def create (n d : Int) : Option Canon := divide (whole n) (whole d)
 
 theorem create_zero (n d : Int) : create n d = none ↔ d = 0 := by
@@ -156,6 +157,23 @@ theorem create_signed (n d : Int) (hd : d ≠ 0) :
       Int.natAbs_pos.mpr hd⟩) := by
   simp only [create,divide,QuotientValues.quotient,whole,hd,↓reduceDIte,
     Nat.one_mul,Int.natCast_one,Int.mul_one,Option.map]
+
+-- Public Rat.create and // take a natural denominator.
+def ofParts (n : Int) (d : Nat) := create n d
+
+theorem parts_zero (n : Int) (d : Nat) : ofParts n d = none ↔ d = 0 := by
+  rw [ofParts,create_zero]
+  simp
+
+theorem parts_reduced (n : Int) (d : Nat) (h : d ≠ 0) :
+    ofParts n d = some (reduce ⟨n,d,Nat.pos_of_ne_zero h⟩) := by
+  unfold ofParts
+  rw [create_signed _ _ (by omega)]
+  simp only [ite_eq_right (show ¬ (d : Int) < 0 by omega),Int.natAbs_natCast]
+
+theorem parts_roundtrip (q : Canon) : ofParts q.val.top q.val.bottom = some q := by
+  rw [parts_reduced _ _ (Nat.ne_of_gt q.val.pos)]
+  exact congrArg some (unique _ _ (reduced_value q.val))
 
 theorem decimal_division (x y : Decimal) :
     DecimalLaws.divide x y = divide (DecimalLaws.value x) (DecimalLaws.value y) := by
