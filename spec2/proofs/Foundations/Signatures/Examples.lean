@@ -34,9 +34,9 @@ def row (n : String) := Ty.var .row n
 def tail (n : String) := Ty.var .tail n
 
 def dataText :=
-  "let sameData<{ ...r }: Eq>(p: { onClick: a, ...r }, q: { onClick: b, ...r }): Bool ="
+  "let sameData<{...r}: Eq>(p: {onClick: a, ...r}, q: {onClick: b, ...r}): Bool ="
 def settingsText :=
-  "let sameSettings<{ onClick: Option(Unit), ...r }: Eq>(p: { onClick: a, ...r }, q: { onClick: b, ...r }): Bool ="
+  "let sameSettings<{onClick: Option(Unit), ...r}: Eq>(p: {onClick: a, ...r}, q: {onClick: b, ...r}): Bool ="
 def ins : Params :=
   [("p",.record (.field "onClick" (v "a") (row "r"))),
    ("q",.record (.field "onClick" (v "b") (row "r")))]
@@ -73,25 +73,25 @@ def passes (s : String) := (check s).isSome
 #guard signatureKeys "let compare<(a, ...r): Ord>(x: (a, ...r), y: (a, ...r)): Bool =" ==
   some [(.value,"a"),(.tail,"r")]
 #guard signatureKeys "let one<(a,): Show>(t: (a,)): String =" == some [(.value,"a")]
-#guard signatureKeys "let fields<{ ...r }: Eq>(x: { r: a, ...r }): Bool =" ==
+#guard signatureKeys "let fields<{...r}: Eq>(x: {r: a, ...r}): Bool =" ==
   some [(.value,"a"),(.row,"r")]
 #guard passes "let two<(a, b): Ord>(x: (a, b)): Bool ="
-#guard passes "let fixedKey<{ name: a }: Eq>(x: { name: a }): Bool ="
+#guard passes "let fixedKey<{name: a}: Eq>(x: {name: a}): Bool ="
 #guard !(passes "let illegal<(): Eq>(): Bool =")
-#guard passes "let both<a: Eq, { ...r }: Show, (a, ...s): Ord>(x: { f: a, ...r }, t: (a, ...s)): Bool ="
-#guard passes "let nested<{ k: (a, ...s), ...r }: Eq>(v: Vector({ k: (a, ...s), ...r })): Bool ="
-#guard passes "let transform<{ ...r }: Show>(f: ({ ...r } -> Bool)): Bool ="
-#guard passes "let priced<{ total: Dec, ...r }: Eq>(x: { no total, ...r }): Bool ="
-#guard passes "let keyword<{ no: a, ...r }: Eq>(x: { no: a, ...r }): Bool ="
-#guard !(passes "let typo<{ ...s }: Eq>(x: { ...r }): Bool =")
+#guard passes "let both<a: Eq, {...r}: Show, (a, ...s): Ord>(x: {f: a, ...r}, t: (a, ...s)): Bool ="
+#guard passes "let nested<{k: (a, ...s), ...r}: Eq>(v: Vector({k: (a, ...s), ...r})): Bool ="
+#guard passes "let transform<{...r}: Show>(f: ({...r} -> Bool)): Bool ="
+#guard passes "let priced<{total: Dec, ...r}: Eq>(x: {no total, ...r}): Bool ="
+#guard passes "let keyword<{no: a, ...r}: Eq>(x: {no: a, ...r}): Bool ="
+#guard !(passes "let typo<{...s}: Eq>(x: {...r}): Bool =")
 #guard !(passes "let lost<a: Eq>(x: Bool): Bool =")
-#guard !(passes "let leak<{ onClick: Option(b), ...r }: Eq>(x: { ...r }): Bool =")
-#guard !(passes "let mix<{ ...r }: Eq>(x: (...r)): Bool =")
-#guard !(passes "let mix(x: { r: r, ...r }): Bool =")
-#guard !(passes "let clash(x: { ...r }, y: (a, ...r)): Bool =")
-#guard !(passes "let tail<...r: Eq>(x: { ...r }): Bool =")
+#guard !(passes "let leak<{onClick: Option(b), ...r}: Eq>(x: {...r}): Bool =")
+#guard !(passes "let mix<{...r}: Eq>(x: (...r)): Bool =")
+#guard !(passes "let mix(x: {r: r, ...r}): Bool =")
+#guard !(passes "let clash(x: {...r}, y: (a, ...r)): Bool =")
+#guard !(passes "let tail<...r: Eq>(x: {...r}): Bool =")
 #guard !(passes "let broken<(...r, a): Eq>(x: (a, ...r)): Bool =")
-#guard !(passes "let both<a, b, ...r, { ...r }: Eq>(p: { x: a, ...r }, q: { x: b, ...r }): Bool =")
+#guard !(passes "let both<a, b, ...r, {...r}: Eq>(p: {x: a, ...r}, q: {x: b, ...r}): Bool =")
 #guard !(passes "let nominal<Vector(a): Eq>(x: Vector(a)): Bool =")
 -- (a,) -> b takes a single a. ((a,),) -> b takes one singleton.
 def useScalar : Decl := ⟨"f",[],[("g",.arrow (v "a") (v "b"))],v "b"⟩

@@ -103,7 +103,7 @@ theorem removeAdd (ρ : Sub) (k : Nat) (a b : Shape) (p : Schema) :
   · simp [valid,upd,free,allFields]
   · funext j; by_cases h : j = k <;> simp [run,upd,h]
 
--- `if flag then { row add a = 1 } else { row add b = 2 }` fits no row at all.
+-- `if flag then {row add a = 1} else {row add b = 2}` fits no row at all.
 theorem twoAdds (r : Schema) (a b : Nat) (x y : Shape) (ne : a ≠ b) (ha : r a = none) :
     upd r a (some x) ≠ upd r b (some y) := by
   intro h; have := congrFun h a; simp [upd,ne,ha] at this

@@ -12,6 +12,8 @@ Tuples and records combine values. A union describes alternatives, each with its
 
 A function's interface specifies its argument and result types, the constraints on its type parameters and the effects of invoking it. A requirement to write an exported interface is independent of what the compiler can infer.
 
+Hexagon has no warning tier. Optional editor hints have no language semantics. In particular, a local name that coincides with the label of a different slot is legal in a positional call or pattern.
+
 ## Purity
 
 Purity is a property of the program with `debug` bodies erased. A pure computation depends only on its inputs, including immutable captured values. Its only observable contribution to the program is its outcome.
@@ -55,14 +57,20 @@ Check every definition, including unused local definitions. A caller cannot reop
 
 Consider each type variable separately. A binding can generalise only variables local to its definition. A variable shared with an enclosing parameter belongs to that enclosing scope. Generalisation quantifies eligible independent variables of the binding's type. Variables determined by them follow the same instantiation. A requirement alone cannot introduce a parameter that the caller has no way to determine.
 
-Use the following eligibility rules for immutable bindings. A **finished value** is a literal constant, an immutable reference, a function definition, or a tuple, record literal, vector literal or data constructor formed entirely from finished values. Grouping and type annotations preserve this classification. Other expressions are **computed**. Reading a `var` and invoking an ordinary function require evaluation, even for a pure function returning an immutable value.
+Use the following eligibility rules for immutable bindings. A literal constant, an immutable reference and a function definition are **finished values**. A module-qualified name such as `Vector.contains` is a reference to the named definition. Module qualification performs no field selection.
+
+Apply the classification recursively. Use the [direct constructor rule](sums.md#constructor-calls) for constructor applications and the [binding rule](patterns.md#generalisation-of-a-binding) for patterns. A tuple, record literal, vector literal or data constructor is finished when all its components are finished. Selecting a stored [record field](records.md#field-selection) or a [tuple position](tuples.md#selection-and-patterns) is finished exactly when its receiver is finished. Grouping and type annotations preserve the classification.
+
+Other expressions are **computed**. Reading a `var` and invoking an ordinary function are computed, even for a pure function returning an immutable value. In `make().identity` the call makes the selection computed. The classification never changes [evaluation](values.md#evaluation). Selecting one component still evaluates the whole receiver once.
 
 | Variable | Finished value | Computed expression |
 | --- | --- | --- |
 | Unconstrained | Eligible | Eligible only if it occurs covariantly throughout the types inspected below |
 | Constrained | Eligible only at a binding naming the entire function value | Ineligible |
 
-For covariance, inspect the binding's result type beginning in a positive position. Tuple components, record fields and covariant type parameters preserve the position. A function argument or contravariant parameter reverses it. The result of a function preserves it. An invariant parameter precludes this generalisation for variables inside it. All occurrences must be positive. Use the variance available at the binding, respecting type abstraction.
+For covariance, inspect the binding's result type beginning in a positive position. Tuple components, record fields and covariant type parameters preserve the position. A function argument or contravariant parameter reverses it. The result of a function preserves it. An invariant parameter transmits both signs. An unused parameter transmits neither. A variable passes this test if no negative occurrence reaches it in any inspected type. Apply the other eligibility tests independently.
+
+Infer variance for a [recursive group](sums.md#recursive-declarations) together. Start every formal parameter with no signs. Inspect every slot in a positive position, using the signs currently known for parameters of the group. Add the signs that reach each formal until none change. Across an abstraction boundary use the published variance. Variance alone permits no widening.
 
 When a computed binding [retains an append](tuples.md#local-bindings-and-append), apply the variance test to the binding's type and also to the input, new component and result types of every append it retains, as they are known at that point. Start each test in a positive position. Include any known prefix of the result. A variable that fails the test in any of these types stays shared. An unknown type is not shared merely because it is unknown. Every use keeps the retained relations.
 
@@ -70,14 +78,37 @@ For generalisation eligibility, establishing the tuple's length earlier can allo
 
 A variable is constrained if its instantiation must supply evidence for an outstanding requirement. Include inherited constraints and markers with no members. Inspect the requirements remaining after ordinary instance resolution, including those inside a requirement on a complete product.
 
-The function test applies to the value of the entire right-hand side. Destructuring a product cannot confer eligibility on a constrained variable of a component. A reference to an already shared variable cannot generalise it afresh.
+For a constrained variable, the entire right-hand side must be a function definition or an immutable reference to a function, allowing grouping and type annotations. Selecting or destructuring a component cannot confer this eligibility, even when the component is itself a function. A reference or selection cannot generalise a variable already kept shared. Preserve the original obligations of every [retained append](tuples.md#local-bindings-and-append).
 
 ```hexagon
 let alike = x => x == x
-let ops = { alike = x => x == x }
+let ops = {alike = x => x == x}
+let test = ops.alike
+let contains = Vector.contains
 ```
 
-`alike` can be used at distinct types with their own `Eq` instances. The field in this particular `ops` has one shared argument type. Using it at both `Bool` and `String` is an error. An unconstrained field such as `identity = x => x` in a finished record can remain polymorphic at the record binding.
+`alike` and `contains` can each be used at distinct types with their own `Eq` instances. The field in this particular `ops` has one shared argument type. The selection `test` retains that same type. Using `ops.alike` at `Bool` and `test` at `String` is an error.
+
+```hexagon
+let settings = {limit = 10}
+let ops = {identity = x => x, limit = settings.limit}
+let f = ops.identity
+let {identity = g} = ops
+```
+
+The neighbouring field `limit` has a finished initialiser. Replacing `settings.limit` with `10` leaves the record finished. In both versions the unconstrained argument type of `identity` generalises. Each of `f` and `g` can be called at both `String` and `Bool`.
+
+Apply the [ownership rule](#which-definition-settles-a-type) using this classification. An independent choice in a finished function must be settled at its binding, even when the function occurs inside a literal.
+
+```hexagon
+record Customer = {name: String}
+
+let nameOf(c: Customer, settings: {limit: Int}) =
+    let ops = {read = p => p.name, limit = settings.limit}
+    ops.read(c)
+```
+
+Reject `nameOf`. At the binding of `ops`, the independent receiver `p` requires structural fallback for `.name`. The later call supplies a nominal `Customer` and cannot change that choice. Replacing `settings.limit` with `10` gives the same rejection. Writing `read = (p: Customer) => p.name` establishes the nominal receiver in time.
 
 An ineligible local variable has one solution shared by all its uses. Incorporate the requirements of those uses before applying a local default. Evaluate the binding once, including when distinct uses instantiate an eligible variable differently. A use in a `debug` block [cannot decide the enclosing type](values.md#debugging).
 
@@ -164,7 +195,7 @@ Write the requirements immediately after the function name, inside one pair of a
 | Form | Meaning |
 | --- | --- |
 | `a: Eq` | Require equality on the type `a`. |
-| `{ ...r }: (Eq, Show)` | Require both equality and display on the complete record. |
+| `{...r}: (Eq, Show)` | Require both equality and display on the complete record. |
 | `(a, ...r): Ord` | Require ordering on the complete nonempty tuple. |
 
 The subject to the left of the colon is a type variable, a structural record type or a tuple type. A remainder by itself is not a type. The right side names one constraint or a parenthesised, comma-separated group of constraints on that subject. Each applies independently.
@@ -182,9 +213,9 @@ Reject a written requirement whose subject contains no type variable or remainde
 
 | Invalid entry | Reason |
 | --- | --- |
-| `{ name: String }: Eq` | The subject is concrete. |
-| `{ run: a -> a, ...r }: Eq` | The function field prevents derived equality for every filling of `r`. |
-| `{ ...s }: Eq` when only `r` is in scope | No part of the signature supplies `s`. |
+| `{name: String}: Eq` | The subject is concrete. |
+| `{run: a -> a, ...r}: Eq` | The function field prevents derived equality for every filling of `r`. |
+| `{...s}: Eq` when only `r` is in scope | No part of the signature supplies `s`. |
 
 Check the body against the written requirements. Each declared variable must remain valid for all instantiations admitted by the signature. A compiler printing a signature must choose names that preserve its bindings in the destination scope.
 
@@ -196,7 +227,7 @@ The head of a `fun` block can declare names shared by its members. Separate entr
 | --- | --- |
 | `fun<a>` | Share an ordinary type variable. |
 | `fun<...r>` | Share a remainder. Its uses must agree on its kind. |
-| `fun<{ ...r }: Eq>` | Share `r` and require equality on the complete record. |
+| `fun<{...r}: Eq>` | Share `r` and require equality on the complete record. |
 
 A requirement in the head shares all the names in its subject. Every new name in the head must occur in a parameter or result type of at least one member. An enclosing name retains its binding. A name introduced by a member alone is local to that member, even when another member uses the same spelling. Only the block head admits bare declarations of shared names.
 
@@ -207,8 +238,8 @@ At least one member must determine **all** the names of each head requirement fr
 Check every member as an independent entry point. Include obligations needed by its body and those passed on through monomorphic calls, transitively. Discharge concrete obligations and use available enclosing evidence. Reject a member that needs a remaining requirement whose subject it cannot determine.
 
 ```hexagon
-fun<{ ...r }: Eq>
-    check(x: Option({ ...r }), n: Int): Bool =
+fun<{...r}: Eq>
+    check(x: Option({...r}), n: Int): Bool =
         if n == 0 then x == None else retry(n - 1)
     retry(n: Int): Bool =
         check(None, n)
@@ -223,9 +254,9 @@ For fixed inputs and a fixed complete product type, learning more about the prod
 ```hexagon
 let check(p, q) = (p.name, p == q, same(p, q))
 
-let a = { name = "Ada", balance = 5.0 }
-let b = { name = "Ada", balance = 5.00 }
-let c = { name = "Ada", balance = 6.0 }
+let a = {name = "Ada", balance = 5.0}
+let b = {name = "Ada", balance = 5.00}
+let c = {name = "Ada", balance = 6.0}
 ```
 
 Both comparisons must account for `balance`. The call `check(a, b)` returns `("Ada", True, False)` because [decimal equality and sameness](fundamental-types.md#decimals) differ on retained places. The call `check(a, c)` returns `("Ada", False, False)`. Removing `p.name` from the result must leave both comparison results unchanged.

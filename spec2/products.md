@@ -10,17 +10,17 @@ A complete product type describes the whole operand, including any components re
 | --- | --- | --- |
 | `(String, Int)` | Exactly two positions | None |
 | `(String, ...r)` | A first position of type `String` | The ordered sequence of subsequent component types |
-| `{ name: String }` | Exactly one field | None |
-| `{ name: String, ...r }` | A field `name` of type `String` | All other field names and types |
+| `{name: String}` | Exactly one field | None |
+| `{name: String, ...r}` | A field `name` of type `String` | All other field names and types |
 
-Each row of the table is independent. An ordinary type, a tuple remainder and a record remainder are three distinct kinds of type argument. A single binder cannot serve more than one kind. In type notation, `...r` stands for the components supplied by the remainder. The remainder itself is neither a value nor a component type. `(...r)` and `{ ...r }` are product types.
+Each row of the table is independent. An ordinary type, a tuple remainder and a record remainder are three distinct kinds of type argument. A single binder cannot serve more than one kind. In type notation, `...r` stands for the components supplied by the remainder. The remainder itself is neither a value nor a component type. `(...r)` and `{...r}` are product types.
 
 Within a signature every occurrence of a bound remainder denotes the same sequence or the same field map. Each instantiation of the signature chooses it once. A fresh binder in another scope is independent. Referring to an enclosing binder in a callback preserves the sharing.
 
 For a fixed complete type and a fixed selection of fields or initial positions, the remaining components are uniquely determined. Conversely, combining the selected components with that remainder recovers the complete type. All descriptions of the same operand must agree, including those learned from different occurrences.
 
 ```text
-({ amount: Int, ...r }, String) -> { amount: String, ...r }
+({amount: Int, ...r}, String) -> {amount: String, ...r}
 ```
 
 If the input record also has `id: Int` and `paid: Bool`, the result has exactly those additional fields with those types. The signature alone does not require the values of `id` and `paid` to be preserved. The semantics of [record replacement](records.md#record-edits) do.
@@ -36,7 +36,7 @@ The following rules specify the required solutions for open products.
 - **Shared variables.** Apply each solution throughout the inference problem. Preserve independent variables wherever equality does not require them to coincide. Retain the most general solution, including all restrictions on a shared remainder. Choosing an empty remainder during matching would lose valid callers.
 - **Finite types.** Reject an equation forcing a type or remainder to contain itself through one or more constructors or added components. This check crosses record, tuple and ordinary type boundaries. Equating a variable with itself imposes no restriction.
 
-For example, matching `(a, ...r)` with `(Bool, String, ...s)` gives `a = Bool` and makes `r` consist of `String` followed by `s`. Matching `{ id: Int, ...r }` with `{ paid: Bool, ...s }` makes `r` contain `paid: Bool` and `s` contain `id: Int`. Both share all further fields, which must exclude `id` and `paid`.
+For example, matching `(a, ...r)` with `(Bool, String, ...s)` gives `a = Bool` and makes `r` consist of `String` followed by `s`. Matching `{id: Int, ...r}` with `{paid: Bool, ...s}` makes `r` contain `paid: Bool` and `s` contain `id: Int`. Both share all further fields, which must exclude `id` and `paid`.
 
 An operation requiring an operand of unknown shape introduces fresh component types and a fresh remainder for the information it needs. Repeated selections of the same component on the same instantiated operand type share the solution. An undeclared extra field or position on a closed operand is an error. [Field selection](records.md#field-selection) specifies when a receiver becomes structural.
 
@@ -70,12 +70,12 @@ For `set`, the selected component supplies the required type. Check the new valu
 For `replace`, `add`, `insert`, `prepend` and `append`, infer the new component independently of any previous component and of the expected result. An expected type for the edited product may constrain unknowns by ordinary equality. It cannot introduce a conversion inside the edit after the fact.
 
 ```hexagon
-let fresh(n: Int): { total: Dec } = { total = n }
-let edited(n: Int): { total: Dec } = { {} add total = n }
-let written(): { total: Dec } = { {} add total = 3 }
+let fresh(n: Int): {total: Dec} = {total = n}
+let edited(n: Int): {total: Dec} = {{} add total = n}
+let written(): {total: Dec} = {{} add total = 3}
 ```
 
-Accept `fresh`. The expected field type permits widening `n` to `Dec`. Reject `edited`. The edit produces `{ total: Int }`, which fails the result annotation.
+Accept `fresh`. The expected field type permits widening `n` to `Dec`. Reject `edited`. The edit produces `{total: Int}`, which fails the result annotation.
 
 Accept `written`. The type of the [whole numeral](fundamental-types.md#numerals-and-widening) is still open. Equating the result field with `Dec` interprets `3` directly at `Dec`, with zero decimal places. No widening is involved.
 
@@ -85,35 +85,35 @@ A constraint can have a complete product type as its subject in an inferred, wri
 
 ```hexagon
 let sameData(p, q) =
-    { p remove onClick } == { q remove onClick }
+    {p remove onClick} == {q remove onClick}
 ```
 
-The type is `({ onClick: a, ...r }, { onClick: b, ...r }) -> Bool` with the requirement `Eq({ ...r })`. The old handlers may have different types. Neither needs equality. Another function field left in the record prevents ordinary structural equality.
+The type is `({onClick: a, ...r}, {onClick: b, ...r}) -> Bool` with the requirement `Eq({...r})`. The old handlers may have different types. Neither needs equality. Another function field left in the record prevents ordinary structural equality.
 
 ```hexagon
 let sameSettings(p, q) =
-    { p replace onClick = None } == { q replace onClick = None }
+    {p replace onClick = None} == {q replace onClick = None}
 ```
 
-The parameter and result types are the same as for `sameData`. Here the comparison includes the replacement field. Its local payload type is settled by the [defaulting rule](foundations.md#determination-and-local-defaults). The requirement is `Eq({ onClick: Option(Unit), ...r })`.
+The parameter and result types are the same as for `sameData`. Here the comparison includes the replacement field. Its local payload type is settled by the [defaulting rule](foundations.md#determination-and-local-defaults). The requirement is `Eq({onClick: Option(Unit), ...r})`.
 
 The notation `Eq(T)` above describes a requirement. In a [written signature](foundations.md#written-requirements) the subject comes first. The two definitions can be written in full as follows.
 
 ```hexagon
-let sameData<{ ...r }: Eq>(
-    p: { onClick: a, ...r },
-    q: { onClick: b, ...r }
+let sameData<{...r}: Eq>(
+    p: {onClick: a, ...r},
+    q: {onClick: b, ...r}
 ): Bool =
-    { p remove onClick } == { q remove onClick }
+    {p remove onClick} == {q remove onClick}
 
-let sameSettings<{ onClick: Option(Unit), ...r }: Eq>(
-    p: { onClick: a, ...r },
-    q: { onClick: b, ...r }
+let sameSettings<{onClick: Option(Unit), ...r}: Eq>(
+    p: {onClick: a, ...r},
+    q: {onClick: b, ...r}
 ): Bool =
-    { p replace onClick = None } == { q replace onClick = None }
+    {p replace onClick = None} == {q replace onClick = None}
 ```
 
-Both parameter lists introduce `a`, `b` and the shared record remainder `r`. A field written in a requirement excludes its name from the same remainder everywhere in the signature. For example, `{ total: Dec, ...r }: Eq` requires an input of type `{ ...r }` to lack `total`, even if the result is only `Bool`.
+Both parameter lists introduce `a`, `b` and the shared record remainder `r`. A field written in a requirement excludes its name from the same remainder everywhere in the signature. For example, `{total: Dec, ...r}: Eq` requires an input of type `{...r}` to lack `total`, even if the result is only `Bool`.
 
 Preserve the complete subject of each outstanding requirement in the exported signature. Instantiate it with the same substitutions as the rest of the signature. A compiler may inspect the components to establish eligibility and assemble an implementation. It must not replace the public requirement with separate requirements on the pieces. Evidence for the whole gives the program no general operation to obtain evidence for a component.
 
@@ -128,7 +128,7 @@ The old comparison result and the added field's comparison result alone cannot d
 
 ## Derived operations
 
-The compiler supplies structural `Eq`, `Ord` and `Show` for tuples and structural records when every component supplies the corresponding operation and the constraint's prerequisites hold. User code cannot supply competing instances for these structural types. Derivation for a nominal record requires explicit opt-in by its declaring module. A derived operation includes private fields. The [closed rules for Same](values.md#derivation) apply independently.
+The compiler supplies structural `Eq`, `Ord` and `Show` for tuples and structural records when every component supplies the corresponding operation and the constraint's prerequisites hold. User code cannot supply competing instances for these structural types. Derivation for a nominal record requires explicit opt-in by its declaring module. A derived operation includes private fields. For nominal records and [unions](sums.md#derived-operations), derived structural `Ord` requires derived structural `Eq`. A handwritten `Ord` may accompany derived `Eq` and must agree with it. A lawful handwritten `Eq` can accompany derived `Same`. See [recursive derivation](sums.md#recursive-derivation) for joint requirements and availability. The [closed rules for Same](values.md#derivation) apply independently.
 
 Use one traversal order for derived `Eq`, `Ord` and `Show` on each complete type.
 
@@ -160,4 +160,4 @@ Use each component's own `Show` result. Separate entries with a comma and one sp
 | `(True,)` | `"(True,)"` |
 | `((True,), False)` | `"((True,), False)"` |
 | `{}` | `"{}"` |
-| `{ z = False, a = True }` | `"{a = True, z = False}"` |
+| `{z = False, a = True}` | `"{a = True, z = False}"` |

@@ -23,7 +23,7 @@ Hexagon evaluates expressions strictly. In an ordinary call, it evaluates the fu
 | `x \|> f(y)` | Evaluate `x`, then `f`, then `y`. Invoke `f` with the values of `x` and `y`, in that order. |
 | `x \|> f(y, _)` | Evaluate `x`, then `f`, then `y`. Invoke `f` with the values of `y` and `x`, in that order. |
 
-In an ordinary block, each expression used as a statement before the final result must have type `Unit`. Use `ignore(e)` to discard a result deliberately. The argument still runs.
+In an ordinary block, each expression used as a statement before the final result must have type `Unit`. Use `ignore(e)` or the [wildcard binding](patterns.md#binding-positions) `let _ = e` to discard a result deliberately. The expression still runs.
 
 ```hexagon
 let checkDivisor(d: Rat) =
@@ -50,6 +50,8 @@ A function's effects can also depend on those of callbacks it invokes. For examp
 All four arrows permit faults and nontermination. A promise of totality is a separate guarantee.
 
 Expected exceptions and faults are distinct even when their messages match. A handler for expected failure leaves faults alone. A program can catch a fault explicitly. Matching a declared exception or fault depends on the identity of the declaration. Two declarations with the same spelling and payload remain distinct.
+
+[Exceptions](exceptions.md) specifies the difference between inspecting a stored value and handling a raised one.
 
 ## Local state
 
