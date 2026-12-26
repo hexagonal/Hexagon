@@ -36,7 +36,9 @@ def claims(modules):
             raise SystemExit(f'Incomplete proof index entry: {row}')
         chapter = {'Values': 'values', 'Foundations': 'foundations',
                    'Fundamental': 'fundamental-types', 'Products': 'products',
-                   'Tuples': 'tuples', 'Records': 'records'}[path.split('/')[0]]
+                   'Tuples': 'tuples', 'Records': 'records',
+                   'Sums': 'sums', 'Patterns': 'patterns',
+                   'Matching': 'pattern-matching', 'Exceptions': 'exceptions'}[path.split('/')[0]]
         # Resolve links in quotations relative to the chapter directory.
         quoted = sentence.replace('](../', '](')
         if quoted not in (ROOT.parent / (chapter + '.md')).read_text():
