@@ -37,3 +37,23 @@ Suppose `twin(x)` returns `(x, x)` and `right` takes a pair of type `(Option(a -
 ### Requiring the entire intermediate tuple to be shared
 
 An append can have a shared input arity and a fresh component type at each use. A second append to its complete result needs only the first result's length to determine its own length. Requiring the whole intermediate type to be shared would reject a [chain](Tuples/Append/Chain.lean) whose final pattern settles the original input arity. A chain with no source of exact arity still fails.
+
+### Moving shared data out of a case
+
+An invoice paired with a choice of details carries the same information as a choice in which each case contains the invoice. The [inverse maps](Sums/Factor.lean) act on values. During construction, moving a calculation across another can [change the first fault](Sums/Observation.lean) or replace a fault with divergence. A common label alone gives no permission to perform this rewrite.
+
+### Introducing a separate sum for every position
+
+A two-way partition needs a classifier and an ordered pass. [Stable routing](Sums/Stable.lean) uses two destinations and preserves duplicates. A library can name further outcomes in a union. Knowing the arity of a heterogeneous row alone would still leave a consumer needing to handle each column type. The partition example therefore gives no reason to infer a positional union from the row.
+
+### Widening shared alternative bindings
+
+When one alternative repeats a type variable across two slots, converting one occurrence can constrain the other. [Two explicit repairs](Patterns/Bindings/Explicit.lean) give different answers for the shared variable. A written view identifies which conversion the author intends. Splitting the alternatives into separate guarded arms can [change the outcome](Matching/Execution/Examples.lean) by giving the guard a second chance.
+
+### Moving view calls ahead of tests
+
+A view can fault even if its components are discarded. An earlier successful arm prevents that demand. Conversely a reached view test can matter even when its [arm cannot return](Matching/Coverage/Demands.lean). The same problem arises when moving a view ahead of [fault admission](Exceptions/Distinction.lean) in a handler.
+
+### Treating every stored exception as an expected failure
+
+A programmer can put a fault in an error result. Releasing that result raises the fault, which bypasses ordinary capture. The [two round trips](Exceptions/Bridge.lean) therefore have different domains. A result produced by capture already satisfies the narrower condition.
