@@ -57,3 +57,23 @@ A view can fault even if its components are discarded. An earlier successful arm
 ### Treating every stored exception as an expected failure
 
 A programmer can put a fault in an error result. Releasing that result raises the fault, which bypasses ordinary capture. The [two round trips](Exceptions/Bridge.lean) therefore have different domains. A result produced by capture already satisfies the narrower condition.
+
+### Selecting a wider type by searching for instances
+
+A constraint implemented only for decimals could make a call on a natural select the decimal implementation. Adding a natural implementation would then redirect an existing successful call. The [two instance tables](Calls/Arithmetic.lean) demonstrate this change. Following published bases and conditions on already known heads preserves successful choices under [coherent extension](Calls/Conditions.lean). This assumes existing declarations and name resolution remain fixed.
+
+### Using a forwarded call as a fresh callback
+
+For `let twice(f, x) = f(f(x))` and integer `i`, an existing fractional function permits a rational state. An unannotated lambda that calls the same function receives an integer state before its body is checked. Its rational return cannot feed the next invocation. The [feedback condition](Calls/Slot.lean) explains why replacing one spelling by the other before type checking can change acceptance.
+
+### Flattening a sequence of calls
+
+For a fixed binary function, combining its two curried stages recovers the result. Going the other way can postpone a fault from the first invocation until the second. The intervening program may never make that second call. The [stage criterion](Functions/Spine.lean) identifies when the prefixes return functions successfully.
+
+### Publishing argument labels
+
+Two functions of the same positional type can give the same names to opposite positions. A higher-order caller would need extra information to place those arguments. A single record argument carries its field names in the ordinary type, while a positional constructor retains its slot names for display. Reconsider labelled application if a use requires preserving both conventions across abstraction.
+
+### Deciding a single numeric receiver in isolation
+
+A method can conceal a required type for a different receiver. Even after removing dependencies internal to a cycle, one member can still be waiting on another operation outside the cycle. Committing the other members early can change a displayed result. The [group decision](Methods/Receivers.lean) accounts for external dependencies of every member.
