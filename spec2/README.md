@@ -14,6 +14,10 @@ Hexagon is a pure, strict dialect of ML. A programmer can usually write a functi
 8. [Patterns](patterns.md) specifies tests, bindings, alternatives and declared views.
 9. [Pattern matching](pattern-matching.md) specifies execution, subject inference, coverage and the common result of a choice.
 10. [Exceptions](exceptions.md) defines the open sum `Exn`, raising, handling and capture of expected failure.
+11. [Functions](functions.md) defines function types, lambdas, recursive definitions and invocation boundaries.
+12. [Calls](calls.md) specifies application, captures, pipes and the inference of argument and result types.
+13. [Callbacks and nested calls](callbacks.md) defines when a destination can guide construction or the checking of a function body.
+14. [Method calls](methods.md) specifies receiver lookup, collisions and the timing of dependent decisions.
 
 Examples are fragments of Hexagon source. Each stands alone unless the surrounding text supplies a definition. A type written in an example may illustrate a particular use of a more general expression.
 

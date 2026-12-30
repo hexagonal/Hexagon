@@ -13,7 +13,7 @@ exception Wrapped(cause: Exn)
 fault BrokenFault
 ```
 
-Use the [ordinary constructor rules](sums.md#constructor-calls) for slots, labels, calls and patterns. The payload product is fixed and closed. Neither declaration permits type parameters or free type variables. A fault's declared name must end in `Fault`. An expected exception's name must not.
+Use the [ordinary constructor rules](sums.md#constructor-calls) for slot names and positional calls. [Constructor patterns](patterns.md#constructor-patterns) also match by position. The payload product is fixed and closed. Neither declaration permits type parameters or free type variables. A fault's declared name must end in `Fault`. An expected exception's name must not.
 
 Constructing a value fixes its declaration identity, kind and payload. An alias preserves identity. Independent declarations with identical names and slots remain distinct. Pure tests observe these immutable facts. An implementation must never infer them from mutable host properties, getters or a diagnostic stack. [Stack inspection](values.md#debugging) cannot determine ordinary program outcomes.
 

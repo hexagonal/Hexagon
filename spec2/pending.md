@@ -5,7 +5,7 @@
 ## Local variables and type annotations
 
 - [ ] Allow a local `var` to hold a function under the same rules as any other value, whether its type is written, inferred immediately or established later. Use ordinary binding syntax such as `var step = increment`. A known function type supplies the ordinary expected type for a lambda in the initialiser or an assignment. A later use cannot reopen a completed choice.
-- [ ] Check every stored function against the one shared function type, including arity, arguments, result and [effects](values.md#purity-and-failure). Account for every possible assignment in the ordinary effect rules, including callback dependencies. Storing a function does not invoke it. Evaluate the expression producing it normally. A read supplies no argument labels.
+- [ ] Check every stored function against the one shared function type, including arity, arguments, result and [effects](values.md#purity-and-failure). Account for every possible assignment in the ordinary effect rules, including callback dependencies. Storing a function does not invoke it. Evaluate the expression producing it normally.
 - [ ] A read obtains the current function value. An immutable copy can be called, returned or captured after reassignment. Reject a closure over the mutable binding itself, including an [implicit lambda from a call capture](values.md#evaluation). Use `let previous = step` before `step := x => previous(x)`. With compatible functions taking `Unit`, `step(step := next)` invokes the previous function and `(step := next) |> step` invokes the replacement.
 - [ ] Permit type holes in local `var` annotations, including nested positions. A bare `: _` has exactly the effect of omitting the annotation. Each written `_` introduces one fresh inference variable at the declaration, before expanding aliases. Written structure still constrains the type. A hole supplies no concrete destination for widening. A constraint on a hole adds an ordinary requirement on its inferred type.
 - [ ] Check the initialiser, assignments and reads against [one shared monotype](foundations.md#inference). A `var` never generalises. At each inner binding protect the variables of the solved storage type, including those introduced by a hole. An immutable copy cannot generalise them afresh. The enclosing definition can still generalise its own eligible parameters.
@@ -26,7 +26,20 @@
 - [ ] Reverse the included elements and switch direction even for empty and singleton ranges. `(1..<4).reverse()` gives 3, 2, 1. Reversing twice restores the range. Intersect ascending slices with positions 1 through length. Descending slices raise `SliceFault` even for empty and singleton ranges.
 - [ ] Use `Iterable` directly for `for`. Remove implicit conversion of iterables to `Seq`. A parameter requiring a sequence needs an explicit `toSeq()` on a different iterable. Preserve the agreed representation-preserving views of existing sequences.
 
+### Callback inference and collection examples
+
+- [ ] Check the collection signatures against the [worked examples](callbacks.md#examples-of-local-decisions), including data-first `Vector.fold` and `Seq.map`, explicit `toSeq()` and the distinct callback requirements of eager and lazy operations.
+
 ## Implementation and Book follow-up
+
+### Compiler follow-up for calls
+
+- [ ] Test [whole-number defaults](fundamental-types.md#arithmetic-requirements-and-whole-number-defaults) with direct and forwarded arithmetic. Today's compiler requests an annotation for `1 / 3`, `quotient(1, 3)` and `[1, 2].map(halfOf)`. Require rational results. Keep `1 - 3` and `minus(1, 3)` at `Int`. Check that a stored natural still displays as a natural when widened at a separate use.
+- [ ] Include [arithmetic requirements](callbacks.md#choosing-a-type) before choosing a built-in type. Today `halfOf(n)`, `describe(n)`, `twice(halfOf, i)`, `both(halfOf, n, i)` and both fresh and forwarded `Tag<Box(a)>` examples can fail with missing evidence on the source. Check inherited requirements, the separate missing descendant error, stored boxes and the rejection of `twice(x => halfOf(x), i)`.
+- [ ] Test both orders of the [delayed box equality](methods.md#numeric-receivers) with a method and a plain call. Today the plain call on `Box(1)` can report missing `Frac<Int>`. With `r = shops[j]` and `r.scale(x)` requiring `Rat`, today's compiler can reject the open index or, with `j: Nat`, display natural values prematurely. Require rational displays in both versions.
+- [ ] Retain the [method regression cases](../compiler/src/conformance/dot-subject-decided.test.ts) when replacing the old receiver restrictions. For #1173, check the exact call mark against the resolved operation before publishing the local function's effects. An unresolved call cannot silently count as pure. Test the earlier and later pins under [method calls](methods.md#function-boundaries). For #1182, `ident(r => r.run())({run = () => 7})` must select and call the field and return 7, as `ident(r => (r.run)())({run = () => 7})` does. Previously an unresolved call reached generated code and called `undefined`. Today's compiler rejects the first spelling. Require a resolved operation and checked arguments, evidence and effects for every emitted call.
+- [ ] Test numeric method scheduling against both premature and partial choices. With a natural receiver `k` and `scale(k: Nat, by: Rat)`, today's compiler displays `1` and `2` in the first components of `[1, 2].map(x => (x.show(), k.scale(x)))`. The 2027 request rule requires `1/1` and `2/1`. Test both tuple orders, inferred and written receivers, and a mutually dependent pair where only one member needs an outside fact.
+- [ ] Preserve the pipe's [input-first evaluation](values.md#evaluation) when lowering calls. When `quote(0)` raises `QuoteFault` and `badUnits()` raises `InputFault`, `quote(0)(badUnits())` must raise `QuoteFault` and `badUnits() |> (quote(0))` must raise `InputFault`. The current compiler evaluates the callee first in both. Also test a later slot in `badUnits() |> price(loadRate(), _)`. The input fault must prevent the rate lookup.
 
 ### Compiler follow-up for handlers
 
@@ -58,56 +71,24 @@
 
 ### Deferred library questions
 
+- [ ] Omit standard `curry` and `uncurry` adapters in v1. Teach [captures](calls.md#captures) and [staged calls](functions.md#preserving-invocation-boundaries). Contrast fixing a value with repeating a computation on each invocation.
 - [ ] Require a concrete use before introducing `Cell`, `Choice`, `partitionMap3` or typed accumulation via `Validation(e, a)`. Keep lossless interchange helpers for `Option(Result(a))` and `Result(Option(a))` for library review.
 
 ## Effects
 
+- [ ] Revisit the [method deadline](methods.md#function-boundaries) for local functions. Preserve exact call marks, dependent effects and the obligation to check every reachable or unused definition before emission. Test the difference between a captured field selection and a method invocation.
 - [ ] Specify `assume` for a potentially failing body. Preserve normal results, world interaction, faults and divergence. Turn an expected failure into `AssumptionFault` carrying its cause. Discharge the expected failure. The form takes no call mark. Reject a statically non-failing body.
-
-## Recursive function definitions
-
-- [ ] Permit both `fun f(x) = body` and `fun f = x => body`. Inside one `fun` block, allow members of either form in any combination, without repeating `fun`. Treat a standalone definition as a one-member block. Adjacent declarations remain separate.
-- [ ] Require a direct function literal when using the right-hand-side form. Grouping and a layout block containing just that expression preserve it. A scrutinee-less `match` function is a unary lambda with a fresh implicit parameter. Bind every member before any body runs. Reject an eager call, a bare alias or an initialisation block that runs statements before producing the function. Having a function type alone is insufficient.
-- [ ] Obtain each member's arity, parameter patterns and written parameter and result types from the header or the lambda before checking bodies. Preserve the shared block binder, explicit labels and per-member export requirements. Lambda parameter names alone publish no labels. Apply the same [dependency grouping, monomorphic recursion and independent evidence checks](foundations.md#shared-names-and-requirements-in-recursive-functions) to both spellings. Introducing a lambda here creates no additional generalisation boundary.
-
-## Functions and calls
-
-- [ ] Apply [compulsory argument equality](pattern-matching.md#lookup-and-equality) to ordinary calls. For an existing argument, require type equality when the independent equations exclude every permitted nonidentity widening at that position. Otherwise retain the directed requirement and propagate any compulsory outer structure. A parameter of type `Nat` or `Ordering` fixes the whole source type. A parameter of type `Vector(Int)` establishes a vector whose elements may still be `Nat` or `Int`. Accept both orders of `(total(xs), xs[1])` with `total` taking `Vector(Int)`. Reading a `Vector(Nat)` still yields a `Nat`. Likewise a case carrying a `Nat` can supply an `Int` argument without changing the binding.
-- [ ] Keep `let n = 3` followed by `(asInt(n), asDec(n))` legal in either order. Apply the ordinary ownership and eligibility rules for local numeric defaults. Test `(asNat(x), asInt(x))` and `(xs[i], asInt(i))` on a known vector in both orders. The `Nat` requirement in each establishes the source before the widening.
-
-- [ ] Keep a single positional function type. A function declaration may publish a complete list of distinct labels in parameter order. Local binder names alone publish nothing. Adding labels preserves positional calls.
-- [ ] Resolve the operation before matching labels. A labelled call requires the complete published list. Labels cannot select an operation, infer an unknown callback’s parameter order or trigger re-elaboration.
-- [ ] Immutable aliases retain the published list. A checked plain function type annotation adds no labels and removes none. A choice retains a list only if every result arm publishes the same complete list in the same order.
-- [ ] A plain callback parameter, a read of a `var` or a function obtained from a call, field or collection supplies no labels. Contrast `let step = deduct` with `let step = id(deduct)`.
-- [ ] Supply a positional prefix, then name every remaining slot exactly once in any order. Either part may be empty. A method receiver occupies the first slot. Preserve [written evaluation order](values.md#evaluation) independently of slot placement.
-- [ ] Each direct `_` occupies a whole positional argument or the whole value of a labelled argument. Each introduces a fresh parameter. The holes must occur in increasing slot order. Nested calls own their own holes. Evaluate the callee and fixed arguments on each invocation.
-- [ ] Reject crossed holes. Show both explicit lambdas, one with parameters in written order and one in slot order. Use fresh names and keep the callee and argument expressions in place.
-- [ ] Evaluate a pipe’s input first. It supplies one value, even for a tuple. With no direct hole, insert it first. With one, fill that hole once. With several, report the capture’s arity and the single supplied argument.
-
-- [ ] Specify which constructor positions accept an independent destination. Contrast checking `Box(n)` and `Box(i)` against `Box(Int)` with inferring the choice without a destination. Preserve the [established-value rule](pattern-matching.md#one-result-type).
-
-### Open question for Calls
-
-- [ ] Revisit decision 3 on [branch results](pattern-matching.md#one-result-type). Decide when an open scalar retains an algebraic requirement and when a collection needs a concrete element type. Compare `if b then x else n`, `pick(x, n)` and `x + n` for `n: Nat`. Distinguish a shared input from a fresh result variable. Algebraic evidence alone cannot establish a permitted view of stored data.
-- [ ] Test the narrowest-request proposal before settling residual argument equalities. Propagate concrete requests from each choice result back to its still-open arms. At each input consider the requested type that can supply every request. Test linked choices, multiple consumers and requests depending on unfinished results. For requests for `Vector(Int)` and `Vector(Dec)`, the candidate is `Vector(Int)`. Neither of `Vector(Dec)` and `Vector(Rat)` supplies the other.
-- [ ] Check uses that supply no request. With `totalDec` taking `Vector(Dec)` and `rs: Vector(Rat)`, the sole request in `(totalDec(xs), if b then xs else rs)` would choose `Vector(Dec)` and the choice would fail. Writing `xs: Vector(Int)` permits both uses. Decide whether inference should find this solution.
-
-### Callback inference and collection examples
-
-- [ ] Collect independently established argument types and callback signatures together. Include written lambda parameter types. Check the body against settled choices. It can constrain still-open variables but cannot reopen a choice. A name alone does not settle a polymorphic function. Keep [evaluation order](values.md#evaluation) independent of inference.
-- [ ] With `xs: Vector(Int)` and `start: Int = 1`, test `xs.fold(start, (sum, x) => sum + x//4)`. Reject the rational result at the settled integer accumulator and suggest `(start: Rat)`. With that ascription, accept and return `9/2` on `[6, 8]` and `1/1` on `[]`. Also test `(sum: Rat, x) => sum + x//4` beside the original start and a callback with a known `(Rat, Int) -> Rat` signature. Both allow the initial widening. With a bare `0` the body can settle the open accumulator at `Rat`.
-- [ ] Contrast `(sum, x) => (sum + x//4).floor()` when `Rat.floor` returns `Int`. On `[6, 8]` the integer start gives `4: Int` and the rational start gives `4/1: Rat`. On `[]` they give `1: Int` and `1/1: Rat` without calling the callback.
-- [ ] Test `Seq.map((1..n).toSeq(), label)` with `label: Int -> String`. Conversion produces `Seq(Nat)` and the callback permits selection of its `Seq(Int)` view. For `let half(n) = n / 2`, accept `xs.map(half)` on vectors of `Nat`, `Int` and `Rat`. Reject it on a stored `Vector(Dec)`. Suggest `xs.map(x => half(x))` for per-element conversion.
 
 ## Constraints
 
+- [ ] Give every inferred scalar reception requirement a writable public form. Check the combination of `Ring` and `Num` for integers, review `FromDec` for existing decimals and check the corresponding rational requirement. State the laws supporting each least type and agreement between conversion paths.
+- [ ] Test a callback that requires `Integral` on the state itself. A wider state must still satisfy that requirement. Keep requirements on independent intermediate values local to those values.
+- [ ] Test `let average(total, count: Nat) = total / count`. Check that the natural count adds no requirement beyond the proposed fractional constraint. Established built-in exact totals give `Rat` under [exact division](fundamental-types.md#exact-division). Keep a user-defined fractional total at its own type. Reject `average(1.5f, 3)`. Explain that `average` requires exact arithmetic and a floating version must [convert the count explicitly](fundamental-types.md#float).
 - [ ] Within an instance member, a call resolved through that instance or another instance in its group may instantiate the selected scheme afresh. Check the requirements at the new arguments. Retain the [monomorphic rule for ordinary recursive functions](foundations.md#shared-names-and-requirements-in-recursive-functions).
 - [ ] For nominal records and unions, compiler-derived structural `Ord` requires the corresponding derived structural `Eq`. Keep the prerequisite in [Products](products.md#derived-operations). A handwritten `Ord` may accompany derived `Eq` and must agree with it. Derived `Same` still permits a lawful handwritten `Eq`.
-- [ ] The constraint member supplies the labels. Each implementation must respect that parameter order. A helper’s own labels do not change the member’s interface or by themselves invalidate the instance.
+- [ ] Each implementation respects the parameter order of its constraint member. The implementation may choose different local names.
 
 ## Modules
 
 - [ ] Decide whether an exported opaque generic type must state the requirements of its derived operations explicitly, including how to state an empty list.
 - [ ] Explain how removing a requirement can change client generalisation and field resolution even when each previously valid concrete call still meets the new contract.
-
-- [ ] Include published labels and their order in module interfaces. An exported alias must explicitly republish labels to expose them and may only confirm the source’s complete list.

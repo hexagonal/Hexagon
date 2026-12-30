@@ -15,7 +15,9 @@ A `union` declaration introduces a nominal type and one or more distinct constru
 
 A union is closed. Only its declaration supplies cases. The declaration also determines constructor identity. An alias preserves identity. Two declarations with the same cases introduce different types. Hexagon provides no structural or positional union type. [Exn](exceptions.md#the-open-sum) has its own extension rule.
 
-Each case declares a fixed number of slots in order. Give all slots distinct labels or leave them all unlabelled. Each slot type must be well formed using the declaration's type parameters. A constructor of a parameterised union instantiates those parameters consistently across its slots and result. For example, in `union Pairing(a) = Pair(a, a) | Empty`, `Pair` takes two arguments of one type and returns `Pairing` of that type. `Empty` can inhabit `Pairing(a)` for every `a`.
+Each case declares a fixed number of slots in order. Give every slot a distinct name or leave every slot unnamed. Write a named slot as `name: T` and an unnamed slot as `T`. A slot name binds no variable and may be a keyword, as in `Click(type: String)`.
+
+Each slot type must be well formed using the declaration's type parameters. A constructor of a parameterised union instantiates those parameters consistently across its slots and result. For example, in `union Pairing(a) = Pair(a, a) | Empty`, `Pair` takes two arguments of one type and returns `Pairing` of that type. `Empty` can inhabit `Pairing(a)` for every `a`.
 
 A nullary constructor such as `Cash` is a value. Its empty payload has one possible value. A case declared as `Done(Unit)` takes one argument, as in `Done(())`.
 
@@ -31,34 +33,33 @@ The number of cases alone does not determine how many values the type has.
 
 ## Constructor calls
 
-A constructor with slots is a pure function. A labelled case publishes its labels in declaration order. Supply a positional prefix followed by every remaining slot by label exactly once, in any order. Either part may be empty. Unlabelled cases require positional arguments. Resolve the constructor before checking labels.
+A constructor with slots is a pure function. Supply one argument per slot in declaration order. A call cannot select a slot by name. In `Transfer(1, 9)`, the first argument supplies `cents` and the second supplies `account`. The [ordinary evaluation rules](values.md#evaluation) apply.
 
 ```hexagon
-let a = Transfer(1, 9)
-let b = Transfer(1, account = 9)
-let c = Transfer(account = 9, cents = 1)
+let make = Transfer
+let payAccountNine = Transfer(_, 9)
+let a = make(1, 9)
+let b = payAccountNine(1)
 ```
 
-All three construct the same value. Evaluate arguments once in written order. Place their results in the indicated slots. Thus `Transfer(account = readAccount(), cents = readAmount())` evaluates `readAccount()` first. Positional arguments follow positions even when their local names coincide with other labels.
+Both `a` and `b` have the value `Transfer(1, 9)`. The alias `make` takes two arguments. The capture `payAccountNine` takes one. Each direct hole introduces a fresh parameter in written order. A capture evaluates its callee and fixed arguments on each invocation.
 
-Ordinary calls and captures apply. An immutable alias retains the published labels. In `Transfer(_, account = 9)` the hole supplies the first parameter of a new function. Multiple direct holes must occur in increasing slot order. Reject `Transfer(account = _, cents = _)`. The programmer can write `(a, c) => Transfer(account = a, cents = c)` or `(c, a) => Transfer(account = a, cents = c)` to choose the order. A capture evaluates its callee and fixed arguments on each invocation.
-
-For [generalisation](foundations.md#generalisation-and-sharing), a constructor application is finished exactly when the head refers directly to the constructor declaration and all arguments are finished. Qualification, import renaming, grouping and checked annotations preserve a direct reference. After `let make = Transfer`, applying `make` is computed even though it retains the labels.
+For [widening](callbacks.md#constructor-destinations), a saturated direct application permits conversion within its slots. For [generalisation](foundations.md#generalisation-and-sharing), a constructor application is finished exactly when the head refers directly to the constructor declaration and all arguments are finished. Qualification, import renaming, grouping and checked annotations preserve a direct reference. Applying the alias `make` is computed.
 
 For finished-value classification of a saturated call through a pipe, place the input in its argument slot and apply the same direct constructor test. Classify the input and every fixed argument as written. Both `(x => x) |> Some` and `(x => x) |> Some(_)` are finished. A call through an immutable alias of `Some` remains computed, as does `read() |> Some`. Preserve input-first evaluation even when the input fills a later slot.
 
-### Labels and records
+### Slots and records
 
 The following are separate designs.
 
 | Case declaration | Construction | Slots |
 | --- | --- | --- |
-| `Rect(width: Float, height: Float)` | `Rect(width = 2f, height = 3f)` | Two |
+| `Rect(width: Float, height: Float)` | `Rect(2f, 3f)` | Two |
 | `Rect({width: Float, height: Float})` | `Rect({width = 2f, height = 3f})` | One structural record |
 
 A [nominal record](records.md#nominal-records) constructor also takes one structural record. A [case pattern](patterns.md#constructor-patterns) for the second design can bind the entire row, ignore it or select just its width.
 
-Constructor labels name slots in calls and patterns. They introduce no fields, even on a single-case union or when every case has the same label and type. Obtain components by matching.
+A slot name introduces no field on the union, even on a single-case union or when every case has a slot of the same name and type. Obtain components by matching.
 
 ## Common data
 
@@ -92,7 +93,15 @@ For example, in `union Report(a) = Ready | Unavailable(Never, a)`, deriving `Eq`
 
 Compare the cases first. Different cases are unequal and order by declaration, earlier first. Inspect no payloads in that comparison. For the same case, compare slots in declaration order by the product rules, stopping at the first difference. A nullary case matches itself. Preserve the effects of evaluation, including faults and divergence in a reached operation.
 
-Derived `Show` gives the case name alone for a nullary case. Otherwise append the slot displays in parentheses, separated by a comma and a space in declaration order. For a labelled case with at least two slots, prefix each display with its label, a space, `=` and a space. For example, the displays are `Some(42)`, `Transfer(cents = 1, account = 9)` and `Rect({height = 3, width = 2})` for a rectangle carrying one structural record of natural numbers. Call spelling has no effect on display.
+Derived `Show` gives the case name alone for a nullary case. Otherwise append the slot displays in parentheses, separated by a comma and a space in declaration order. For a case with two or more named slots, prefix each display with its slot name, a space, `=` and a space.
+
+| Expression | Display |
+| --- | --- |
+| `Some(42)` | `Some(42)` |
+| `Transfer(1, 9)` | `Transfer(cents = 1, account = 9)` |
+| `Rect({width = 2, height = 3})` for a case carrying one record of natural numbers | `Rect({height = 3, width = 2})` |
+
+The display need not be valid source. Reject `Transfer(cents = 1, account = 9)` as a call. A diagnostic can show the positional form `Transfer(1, 9)`.
 
 ## Recursive declarations
 
@@ -103,7 +112,7 @@ union Tree(a) = Leaf(a) | Fork(Tree(a), Tree(a))
 record Widget = {label: String, onClick: Widget -> String}
 ```
 
-A slot can store a function taking the enclosing type. Calls through such functions can diverge even without an explicit recursive binding. The [`fun` rule](foundations.md#programs-and-interfaces) governs recursive bindings. It provides no termination guarantee. A type declaration need not admit a finite value. Apply [conservative coverage](pattern-matching.md#possible-values) and infer [variance](foundations.md#generalisation-and-sharing) for the group.
+A slot can store a function taking the enclosing type. Calls through such functions can diverge even without an explicit recursive binding. The [`fun` rule](functions.md#recursive-definitions) governs recursive bindings. It provides no termination guarantee. A type declaration need not admit a finite value. Apply [conservative coverage](pattern-matching.md#possible-values) and infer [variance](foundations.md#generalisation-and-sharing) for the group.
 
 ## Recursive derivation
 

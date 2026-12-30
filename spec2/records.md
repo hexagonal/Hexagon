@@ -69,7 +69,7 @@ Before structural fallback, equate the result types of selections of the same fi
 2. If the receiver is structural, impose the field requirement on its structural type. A closed type missing the field is an error.
 3. If ordinary type equations leave the receiver undetermined, infer a structural record with the required fields and a fresh remainder. Never search nominal declarations by field name.
 
-Apply this decision consistently to all selections and type-preserving edits of a shared receiver. A known non-record receiver is an error. These rules concern field selection. The [method rule](foundations.md#one-interpretation) governs method calls.
+Apply this decision consistently to all selections and type-preserving edits of a shared receiver. A known non-record receiver is an error. These rules concern field selection. The [method rule](methods.md#establishing-the-receiver) governs method calls.
 
 ```hexagon
 record Customer = {name: String, age: Int}

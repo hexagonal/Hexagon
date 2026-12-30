@@ -42,7 +42,7 @@ On `(0, 0)` the first alternative binds `x`. The guard runs once and the fallbac
 
 Invoke a view the first time its test is reached, even if every component is ignored. For example, when `0 => 600` precedes a view that faults on zero, a subject of zero returns `600` without that fault. The same rule applies inside handlers after checking [admission](exceptions.md#admission-to-a-handler).
 
-On normal return retain the observation for this match. Reuse it on every later demand for the same declaration at the same subject position, including after a failed subpattern or a false guard. An alias denotes the same declaration. A position identifies the path from this subject through cases, slot or field selectors, element positions, fraction numerators and denominators, and enclosing view results. Labelled and positional references to the same slot agree. Equal values in different positions do not share an observation by virtue of equality. On a singleton vector the first and last element occupy one position.
+On normal return retain the observation for this match. Reuse it on every later demand for the same declaration at the same subject position, including after a failed subpattern or a false guard. An alias denotes the same declaration. A position identifies the path from this subject through cases, slot positions, record fields, element positions, fraction numerators and denominators, and enclosing view results. Equal values in different positions do not share an observation by virtue of equality. On a singleton vector the first and last element occupy one position.
 
 Discard observations when the match ends. Start afresh for each invocation or new binding match. In [development](values.md#debugging) a shared view performs its diagnostics only on first demand. Optimisation must preserve this behaviour. In particular an impossible body can still have a reached test that faults or diverges.
 
@@ -73,13 +73,15 @@ Allocate the subject, component and binder types once. Propagate the following i
 
 For an existing argument, equality is compulsory when the independent equations exclude every permitted nonidentity widening at that position. Otherwise retain the directed requirement. A parameter of type `Nat` or of a nominal ordering type fixes its whole source type. A `Vector(Int)` parameter establishes a vector but its elements could still be `Nat` or `Int`. For `total` taking `Vector(Int)`, both `(total(xs), xs[1])` and `(xs[1], total(xs))` establish a vector receiver. If `xs` is a `Vector(Nat)`, the read yields a `Nat`. Likewise, passing a bound `Nat` to an `Int` parameter preserves the binding's type.
 
+A compulsory equality arising from a supplied value does not by itself give an [independent destination](callbacks.md#destinations-through-calls) to another argument, operand or arm.
+
 A waiting signature supplies no equations between its slots and subject. In particular, an imported view cannot establish the home needed for its own collision check using its signature or the patterns on its output. Commit each lookup once. Propagating additional equations never re-elaborates an expression or changes a selected operation.
 
 ### Waiting for information
 
 Before generalising, keep components of an unresolved case or view shared with the subject, including nested dependencies. Carry one unresolved choice across an inner binding only when [everything it needs remains shared](foundations.md#which-definition-settles-a-type). Unrelated variables remain eligible. After resolution a view's result can have parameters independent of its subject. Do not reopen a completed binding to generalise again.
 
-An independently determined bracket read can establish the type needed for lookup. At a bracket decision, process reads by nesting height, innermost first. In one layer hold any read whose receiver or key depends on a component of a case or view still awaiting lookup. Decide the others from the same facts. Require a known receiver. For vectors preserve an established slice key and otherwise require a natural position. Propagate again after each decision layer and reconsider waiting reads. A case pattern or desired result cannot choose a slice or cause a failed position to be retried.
+An independently determined bracket read can establish the type needed for lookup. At a bracket decision, process reads by nesting height, innermost first. In one layer hold any read whose receiver or key depends on a component of a case, view or [method call](methods.md#waiting-for-a-receiver) still awaiting lookup. Decide the others from the same facts. Require a known receiver. For vectors preserve an established slice key and otherwise require a natural position. Propagate again after each decision layer and reconsider waiting reads. A case pattern or desired result cannot choose a slice or cause a failed position to be retried.
 
 ```hexagon
 let labels(events: Vector(Event.Event), names: Vector(String), i) =
@@ -90,7 +92,7 @@ let labels(events: Vector(Event.Event), names: Vector(String), i) =
 
 Suppose the only cases of `Event.Event` are `Window(Range)` and `At(Nat)`. The first read independently selects a position. Its result settles both case names. Their signatures then establish a slice for `w` and a position for `k`. A read such as `items[j]` in `Group(items)` also waits for the receiver.
 
-If propagation stops with the remaining reads waiting on unknown names, reject unresolved lookup at its owner. Require the owner of each name before structural field fallback, numeric defaults or final call equalities. None can rescue an unknown owner. Inference order never determines test order.
+If propagation stops with the remaining reads waiting on unknown names, reject unresolved lookup at its owner. Require the owner of each unresolved case or view before structural field fallback, numeric defaults or final call equalities. None can rescue an unknown case or view owner. For a method waiting on a local numeric choice, apply the [numeric receiver rule](methods.md#numeric-receivers). Inference order never determines test order.
 
 ## Possible values
 
@@ -148,9 +150,9 @@ Different enclosing cases can achieve coverage through different views. At one p
 
 When an independent destination is established, check every result against it. Otherwise collect all direct exits before choosing. Follow nested choices, grouping and the final expression of a block. Respect checked annotations, binding boundaries and established call results. Never reopen a completed producer. For compatible established built-ins take the least common permitted destination. Reordering or regrouping the same contributions cannot settle their type differently. Reject incompatible established results.
 
-A fresh variable belonging only to the choice result takes the information supplied by the other results at that position. Preserve equalities between positions and all outstanding requirements. If no result determines the variable, continue ordinary inference. Two empty vectors supply no reason to choose a natural element type. A type still shared with a parameter or enclosing definition follows the rules for open inputs in Calls.
+A fresh variable belonging only to the choice result takes the information supplied by the other results at that position. Preserve equalities between positions and all outstanding requirements. If no result determines the variable, continue ordinary inference. Two empty vectors supply no reason to choose a natural element type. A type still shared with a parameter or enclosing definition follows the [open input rules](calls.md#open-inputs).
 
-For [fresh products](products.md#expected-types-and-widening) of matching shape, collect recursively by tuple position or structural field name, retaining all equalities between positions. A stored product requires equality of the whole type. At a fresh vector literal collect the element expressions against the common element destination. Apply the [permitted views of stored values](fundamental-types.md#widening-stored-values) to established results. In particular a stored `Vector(Nat)` can supply `Vector(Dec)` or `Vector(Rat)`. A stored `Vector(Dec)` cannot supply `Vector(Rat)`.
+For [fresh products](products.md#expected-types-and-widening) of matching shape, collect recursively by tuple position or structural field name, retaining all equalities between positions. A stored product requires equality of the whole type. For [direct constructor applications](callbacks.md#constructor-destinations) collect by shared result parameter. At a fresh vector literal collect the element expressions against the common element destination. Apply the [permitted views of stored values](fundamental-types.md#widening-stored-values) to established results. In particular a stored `Vector(Nat)` can supply `Vector(Dec)` or `Vector(Rat)`. A stored `Vector(Dec)` cannot supply `Vector(Rat)`.
 
 | Contributions | Result |
 | --- | --- |

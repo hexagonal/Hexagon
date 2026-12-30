@@ -4,7 +4,7 @@ Hexagon is a pure, strict ML dialect with first-class functions, algebraic data 
 
 ## Programs and interfaces
 
-Functions are values. They can be passed as arguments, stored in data and returned as results. A function has a definite number of parameters.
+[Functions](functions.md) are values. They can be passed as arguments, stored in data and returned as results. A function has a definite number of parameters.
 
 An expression that completes normally produces a value. A binding associates a name with a value. A block evaluates its items in order and its final expression supplies the result. Recursive functions use an explicit `fun` declaration.
 
@@ -12,7 +12,9 @@ Tuples and records combine values. A union describes alternatives, each with its
 
 A function's interface specifies its argument and result types, the constraints on its type parameters and the effects of invoking it. A requirement to write an exported interface is independent of what the compiler can infer.
 
-Hexagon has no warning tier. Optional editor hints have no language semantics. In particular, a local name that coincides with the label of a different slot is legal in a positional call or pattern.
+[Calls](calls.md) supply arguments by position. Parameter names and constructor slot names do not form part of a function type. A local name that coincides with the name of a different slot is legal in a call or pattern.
+
+Hexagon has no warning tier. Optional editor hints have no language semantics.
 
 ## Purity
 
@@ -134,7 +136,7 @@ Keep a determined variable even if its only remaining use is in a constraint. In
 
 When an unresolved append prevents the compiler from determining the remaining requirements on a local variable, keep the variable shared and pass it, with its requirements, to the enclosing definition. Apply the ordinary defaulting rules there, after the append has settled and all uses of shared types have been considered. Repeat if necessary up to the definition that owns the tuple. That definition must settle the append or be rejected. See [defaults after append](tuples.md#defaults-after-append).
 
-Apply the following rule only to a free variable that remains local after generalisation and all uses of shared bindings. Exclude variables in the owner's surrounding environment, parameter types, result types or exported interfaces and any variables determined by that information. Arithmetic defaults and effect inference have their own rules. This rule supplies neither numbers nor effects.
+Apply the following rule only to a free variable that remains local after generalisation and all uses of shared bindings. Exclude variables in the owner's surrounding environment, parameter types, result types or exported interfaces and any variables determined by that information. [Arithmetic defaults](fundamental-types.md#arithmetic-requirements-and-whole-number-defaults) and effect inference have their own rules. This rule supplies neither numbers nor effects.
 
 1. Resolve each requirement through the selected instances, including structural derivation, until the remaining requirements on the variable are known. Check every inherited member as well as every directly declared member. A missing instance for a known type is an error.
 2. Every such member must require an actual value of the variable's type as an input. A direct parameter qualifies, as does a mandatory component reached through tuple positions or record fields. For a remainder, the input must contain every component the remainder supplies, under the same rule. An optional payload, a vector element or a value obtainable only by calling a function does not qualify. A memberless constraint passes this test if its bases pass.
@@ -156,9 +158,9 @@ Generic code can use its arguments and the operations supplied by its interface.
 
 An annotation may document an inferred type, restrict an interface, resolve an ambiguity or establish a type at which a widening rule applies. Generalisation of eligible variables requires no annotation.
 
-When the argument and parameter types of an ordinary call are both unconstrained inference variables, unify them. The compiler must not assume a widening between them on the strength of a possible future instantiation. Independently established source and destination types may admit a conversion. Adding an annotation that establishes such a conversion can therefore change the principal scheme.
+After [collecting independent information across calls](calls.md#inferring-a-call), unify an argument and parameter that both remain unconstrained inference variables. The compiler must not assume a widening between them on the strength of a possible future instantiation. Independently established source and destination types may admit a conversion. Adding an annotation that establishes such a conversion can therefore change the principal scheme.
 
-An existing callback must match the required parameter and result types after instantiation. Scalar widening does not implicitly wrap the callback to convert its arguments or result.
+An [existing callback](callbacks.md#signatures-and-bodies) must match the required parameter and result types after instantiation. Scalar widening does not implicitly wrap the callback to convert its arguments or result.
 
 For example, the following definition has type `(a -> a, a) -> a`.
 
@@ -265,7 +267,7 @@ Both comparisons must account for `balance`. The call `check(a, b)` returns `("A
 
 Hexagon permits specified implicit conversions, including exact widening under Friendly Algebras. A programmer can add an integer to a decimal without writing a conversion. No such rule silently approximates the integer as a `Float`.
 
-For a method call, the receiver determines which operation the name denotes. The operation's signature establishes relationships between types. The resulting types determine which implementation executes.
+For a [method call](methods.md), the receiver determines which operation the name denotes. The operation's signature establishes relationships between types. The resulting types determine which implementation executes.
 
 The compiler may solve the resulting requirements in several steps. If a requirement fails, it cannot go back and reinterpret the source to make a different operation fit.
 

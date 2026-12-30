@@ -26,16 +26,16 @@ A vector pattern without a rest requires exactly the written length. At most one
 
 ## Constructor patterns
 
-A visible constructor tests for its own case. Write a nullary case by name. For a case with slots, account for every slot once, using a positional prefix and then any remaining [labels](sums.md#constructor-calls) in any order. An unlabelled constructor takes only positional patterns. A wildcard ignores one slot.
+A visible constructor tests for its own case. Write a nullary case by name. For a case with slots, supply one pattern per slot in [declaration order](sums.md#constructor-calls). A wildcard ignores one slot. Slot names cannot select or reorder the patterns.
 
 ```hexagon
 match payment with
     Cash => 0
-    Transfer(account = _, cents = n) => n
+    Transfer(n, _) => n
     Refund(_) => 0
 ```
 
-Test the case first. On success test the selected slots in the order written in the pattern. Stop at the first mismatch. In `Rect({width})` one slot supplies a record. In `Rect(width = w, height = _)` two slots are tested. The latter requires the labels on the constructor.
+Test the case first. On success test the slots from left to right. Stop at the first mismatch. For the [two rectangle declarations](sums.md#slots-and-records), `Rect(width, _)` binds the first of two slots. In `Rect({width})` the only slot supplies a record and the [record pattern](records.md#record-patterns) selects its `width` field.
 
 [Exception constructors and kind patterns](exceptions.md#stored-exceptions) also work at nested positions. Only the outer alternatives of a handler have a separate admission rule.
 
