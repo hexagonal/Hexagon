@@ -127,6 +127,14 @@ The built-in exact types support the following widening of existing scalar value
 
 The five widenings from `Nat` and `Int` preserve storage representation on every backend. An existing value can be read at the destination type without rebuilding it. The `Dec` to `Rat` conversion has no such guarantee.
 
+### Arithmetic requirements and whole-number defaults
+
+At a [call decision](callbacks.md#choosing-a-type), collect the arithmetic requirements on each shared position. Include requirements entailed through declared bases on that subject. For the built-in exact types, signed arithmetic requires at least `Int` and exact division requires `Rat`. Subtraction and negation require signed arithmetic. These minima restrict a choice among built-in exact types. They do not require a generic function to specialise or a user-defined number to convert to a built-in type.
+
+When an eligible whole-number position remains local and undetermined at its [owner](foundations.md#which-definition-settles-a-type), default it to the least built-in exact type meeting its arithmetic requirements. With no further arithmetic requirement this gives `Nat`. Apply the rule separately to components of a literal. Keep generalised positions polymorphic. Check every remaining requirement at the chosen type. A missing instance is an error.
+
+For `let quotient(x, y) = x / y` and `let minus(x, y) = x - y`, storing `quotient(1, 3)` gives the same `Rat` as storing `1 / 3`. Storing `minus(1, 3)` gives `-2: Int`. In `show(42)` the numeral defaults to `Nat`.
+
 ### Widening stored values
 
 Each of the five representation-preserving numeric widenings lifts through any finite nesting of `Option`, `Result`, `Vector` and `Seq`. Preserve the enclosing constructors. Only the success type varies in `Result`. An error retains its original exception. Reuse the stored representation, including a suspended producer, its continuation and any memo table. Creating the view performs no traversal or pull. The producer keeps its original operations and evaluation order.

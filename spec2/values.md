@@ -12,7 +12,7 @@ These requirements apply within each execution mode. **Production** replaces eve
 
 ## Evaluation
 
-Hexagon evaluates expressions strictly. In an ordinary call, it evaluates the function expression, then each argument from left to right, then invokes the function. Each step must finish normally before the next begins.
+Hexagon evaluates expressions strictly. In an [ordinary call](calls.md#invocation), it evaluates the function expression, then each argument from left to right, then invokes the function. Each step must finish normally before the next begins.
 
 | Form | Evaluation |
 | --- | --- |
@@ -45,7 +45,7 @@ Function types track interaction with the world and expected failure independent
 | `->~` | Possible | None |
 | `->!` | Possible | Possible |
 
-A function's effects can also depend on those of callbacks it invokes. For example, a fold that invokes a callback and propagates its failures inherits the callback's effects. Creating, storing or returning a function does not itself invoke it. A pure computation can return a function that reads the clock.
+Check [call marks](calls.md#call-marks) at each invocation. A function's effects can also depend on those of callbacks it invokes. For example, a fold that invokes a callback and propagates its failures inherits the callback's effects. Creating, storing or returning a function does not itself invoke it. A pure computation can return a function that reads the clock.
 
 All four arrows permit faults and nontermination. A promise of totality is a separate guarantee.
 
