@@ -38,7 +38,9 @@ def claims(modules):
                    'Fundamental': 'fundamental-types', 'Products': 'products',
                    'Tuples': 'tuples', 'Records': 'records',
                    'Sums': 'sums', 'Patterns': 'patterns',
-                   'Matching': 'pattern-matching', 'Exceptions': 'exceptions'}[path.split('/')[0]]
+                   'Matching': 'pattern-matching', 'Exceptions': 'exceptions',
+                   'Functions': 'functions', 'Calls': 'calls',
+                   'Callbacks': 'callbacks', 'Methods': 'methods'}[path.split('/')[0]]
         # Resolve links in quotations relative to the chapter directory.
         quoted = sentence.replace('](../', '](')
         if quoted not in (ROOT.parent / (chapter + '.md')).read_text():
