@@ -18,6 +18,9 @@ Hexagon is a pure, strict dialect of ML. A programmer can usually write a functi
 12. [Calls](calls.md) specifies application, captures, pipes and the inference of argument and result types.
 13. [Callbacks and nested calls](callbacks.md) defines when a destination can guide construction or the checking of a function body.
 14. [Method calls](methods.md) specifies receiver lookup, collisions and the timing of dependent decisions.
+15. [Constraints](constraints.md) defines subjects, bases, markers and the requirements of individual members.
+16. [Instances and evidence](instances.md) specifies implementation selection, defaults, overrides and recursive groups.
+17. [Implied types](implied-types.md) defines type members, instance equations and inference from owners to answers.
 
 Examples are fragments of Hexagon source. Each stands alone unless the surrounding text supplies a definition. A type written in an example may illustrate a particular use of a more general expression.
 

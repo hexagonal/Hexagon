@@ -19,7 +19,7 @@ Only a whole written argument can be a [capture hole](calls.md#captures). Reject
 
 ## Establishing the receiver
 
-Use the independently established outer type of the receiver, called its **head**. For instance, `Vector(a)` has head `Vector` even while `a` is open. Expand transparent aliases. Respect nominal identity, visibility and opaque representation boundaries. For a rigid type parameter use its declared bounds, including their bases.
+Use the independently established outer type of the receiver, called its **head**. For instance, `Vector(a)` has head `Vector` even while `a` is open. Expand transparent aliases. Respect nominal identity, visibility and opaque representation boundaries. For a rigid type parameter use its declared bounds, including their bases. Apply the same rule to a rigid [projected answer](implied-types.md#reading-an-established-answer) with written bounds. A pending request alone supplies no receiver head.
 
 Propagate [independent equations and compulsory outer structure](pattern-matching.md#lookup-and-equality) in the owning definition. Include the signatures of resolved names. One resolved method may establish the head needed by a second. An unresolved method contributes no equations from any possible signature.
 
@@ -47,8 +47,8 @@ Use the same set of declarations for the same head, spelling and access context 
 
 * For an independently established structural record, require the field by the [field selection rule](records.md#field-selection). An open row can acquire a field requirement. Reject a missing field on a closed row.
 * For a nominal or built-in head, include accessible fields, exported companion operations and visible subject-first constraint members for that head. A companion operation is a function exported by the head's home module whose first parameter has that head. A built-in type uses its designated companion. An unrelated function in lexical scope supplies no method.
-* A subject-first member takes the constraint subject itself as its first parameter. Include members offered through the declared instances for the head, including conditional instances before testing their conditions. Include arithmetic members explicitly made available for that source head. Never search companions of possible wider types.
-* For a rigid type parameter include only the subject-first members of its written bounds and their bases. Function types have no companion. Tuples, including `()`, have no methods. Use `show(t)` for a tuple. Tuple projection follows the [tuple rules](tuples.md#selection-and-patterns).
+* Determine [subject-first eligibility](constraints.md#subject-first-members) in the declaration. Check [member access](instances.md#access-to-evidence-and-members) before counting candidates. Include members offered through the declared instances for the head, including conditional instances before testing their conditions. Include arithmetic members explicitly made available for that source head. Never search companions of possible wider types.
+* For a rigid type parameter or rigid projected answer include only the subject-first members of its written bounds and their bases. Function types have no companion. Tuples, including `()`, have no methods. Use `show(t)` for a tuple. Tuple projection follows the [tuple rules](tuples.md#selection-and-patterns).
 
 Count distinct logical operations. Two paths to the same inherited member count once. A `widens` implementation and the member it supplies also count once. A separate declaration with the same spelling counts separately.
 

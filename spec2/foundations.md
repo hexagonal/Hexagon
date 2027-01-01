@@ -130,7 +130,7 @@ If the only use were `start == None`, the payload would occur in the local type 
 
 ### Determination and local defaults
 
-Solve ordinary equalities and reduce implied types with known definitions. Start with the type information supplied by the environment and the binding's arguments and result. Follow declared dependencies forward until no further types are determined. For example, a collection type `c` determines its element type `Item(c)`. Knowing only `Item(c)` does not determine `c`. Both `String` and `Vector(Char)` have element type `Char`.
+Solve ordinary equalities and [reduce implied types](implied-types.md#reducing-a-projection) with known definitions. Start with the type information supplied by the environment and the binding's arguments and result. Follow declared dependencies forward until no further types are determined. For example, a collection type `c` determines its element type `Item(c)`. Knowing only `Item(c)` does not determine `c`. Both `String` and `Vector(Char)` have element type `Char`. Apply [sharing and publication](implied-types.md#sharing-and-publication) to the remaining links at each boundary.
 
 Keep a determined variable even if its only remaining use is in a constraint. In particular, a caller can supply evidence for an element type determined by its collection. Applying a default must never decide the receiver of an unresolved implied type, a pending conversion or a [tuple arity required by append](tuples.md#append-and-inference). An unsolved relation must be discharged by its own typing rule or reported at the definition that owns it.
 
@@ -174,7 +174,7 @@ With parameter declarations `f: Int -> Nat` and `x: Int`, the same body has a di
 
 ## Constraints and laws
 
-A constraint describes a capability and the laws an implementation must honour. A function can use the capability without knowing the representation of the type that provides it.
+A [constraint](constraints.md) describes a capability and the laws an implementation must honour. A function can use the capability without knowing the representation of the type that provides it.
 
 ```hexagon
 let double(x) = x + x
@@ -182,7 +182,7 @@ let double(x) = x + x
 
 Hexagon infers a single type for the argument and result of `double`, with the constraint `Summable`. This constraint supplies addition and zero. The function needs neither multiplication nor division. It can double an integer or a quantity whose type honours `Summable`.
 
-Constraint resolution must be coherent. With declarations, explicit derivation choices and member overrides fixed, all valid resolutions of the same requirement must give observably equivalent behaviour.
+[Instance resolution](instances.md#resolving-a-requirement) must be coherent. With declarations, derivation requests and member overrides fixed, all valid resolutions of the same requirement must give observably equivalent behaviour.
 
 Declaring a constraint instance commits its author to the laws of the constraint. The declaration alone supplies no proof of those laws.
 
@@ -199,10 +199,13 @@ Write the requirements immediately after the function name, inside one pair of a
 | `a: Eq` | Require equality on the type `a`. |
 | `{...r}: (Eq, Show)` | Require both equality and display on the complete record. |
 | `(a, ...r): Ord` | Require ordering on the complete nonempty tuple. |
+| `Item(c): Show` | Require display on the item determined by `c`. |
 
-The subject to the left of the colon is a type variable, a structural record type or a tuple type. A remainder by itself is not a type. The right side names one constraint or a parenthesised, comma-separated group of constraints on that subject. Each applies independently.
+The subject to the left of the colon is a type variable, a structural record type, a tuple type or an [implied type projection](implied-types.md#requirements-on-answers). A remainder by itself is not a type. The right side names one constraint or a parenthesised, comma-separated group of constraints on that subject. Each applies independently.
 
 An entry can refer to names written later in the signature. It cannot introduce an independent name. Reject a bare entry such as `a` or `...r`, even if the signature uses that name. Remove the entry and retain the occurrences in the types. The order in which names first appear has no effect on instantiation.
+
+For a projection determine its owner independently of its answer. For example, in `<c: Iterable, Item(c): Show>`, a parameter of type `c` supplies the owner. A parameter of type `Item(c)` alone cannot do so. Check the evidence for the owner even when reduction erases a parameter. For an ordinary nominal application, check or reduce the requirement through its instance. With a vector display instance requiring display of the element, write `a: Show` in place of the invalid entry `Vector(a): Show`.
 
 ```hexagon
 let describe<a: Show>(x: a): String = show(x)
