@@ -77,3 +77,27 @@ Two functions of the same positional type can give the same names to opposite po
 ### Deciding a single numeric receiver in isolation
 
 A method can conceal a required type for a different receiver. Even after removing dependencies internal to a cycle, one member can still be waiting on another operation outside the cycle. Committing the other members early can change a displayed result. The [group decision](Methods/Receivers.lean) accounts for external dependencies of every member.
+
+### Selecting an instance by searching for a widening
+
+Suppose the only accepted pairs of argument types are `(Int, Dec)` and `(Dec, Int)`. Neither pair overlaps the other. For two natural inputs both are reachable, yet neither is least. [Specialised heads](Instances/Flex.lean) can also change an earlier choice when a library gains a new instance. Revisit such heads only with a rule for independent determination and a way to express the remaining correlated requirements.
+
+### Removing entailed requirements too early
+
+An independent `Eq` occurrence can appear redundant beside `Ord` from a debug block. Removing it before excluding debug information loses the ordinary requirement. [Eligibility](Constraints/Timing.lean) has to account for each decision, even for two occurrences of the same name. An earlier simplification needs to preserve that information.
+
+### Treating a supplied default as a copied value
+
+A delivery total computed when a record is built can remain unchanged when a field is updated. An inherited operation calling a fee member must see the final implementation. [Completion](Instances/CompletionStudy.lean) checks both targets in the same table. Caching a result earlier requires a separate argument that every relevant input and dependency is fixed.
+
+### Restoring a default through an edit
+
+When a compiler derivation supplies exactly the required members, every default is already inherited. An extra instruction to restore one has no work to do. If user-defined derivations return, reconsider this only if they can supply defaulted operations. Restoring one half of a mutually recursive pair can reintroduce a loop.
+
+### Reducing through an existing answer position
+
+Suppose `Item(Grow(a)) = Grow(Item(a))` and `Item(Fixed(a)) = Int`. The equations `x = Grow(y)`, `y = Fixed(Item(x))` and `z = Item(x)` admit `z = Grow(Int)`. Eager expansion can turn the second equation into `y = Fixed(Grow(Item(y)))` and obscure the position already supplied by `z`. [Position reuse](Implied/Positions.lean) keeps that position and checks its defining request. Any alternative normalisation must preserve the links across different elimination orders.
+
+### Allocating a fresh name for every projected child
+
+A request that expands to `Grow(Item(a))` can reproduce the same unresolved problem at a fresh position. [The repeated equation](Implied/Examples.lean) explains why descent on a known owner alone does not justify unbounded allocation. Newly selected signatures supply a finite source of positions. Any broader allocation rule needs its own termination argument.
