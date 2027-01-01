@@ -17,7 +17,7 @@ A union is closed. Only its declaration supplies cases. The declaration also det
 
 Each case declares a fixed number of slots in order. Give every slot a distinct name or leave every slot unnamed. Write a named slot as `name: T` and an unnamed slot as `T`. A slot name binds no variable and may be a keyword, as in `Click(type: String)`.
 
-Each slot type must be well formed using the declaration's type parameters. A constructor of a parameterised union instantiates those parameters consistently across its slots and result. For example, in `union Pairing(a) = Pair(a, a) | Empty`, `Pair` takes two arguments of one type and returns `Pairing` of that type. `Empty` can inhabit `Pairing(a)` for every `a`.
+Each slot type must be well formed using the declaration's type parameters. Apply the [nominal component rule](implied-types.md#aliases-and-nominal-data) to each slot at declaration, including through aliases. A constructor of a parameterised union instantiates those parameters consistently across its slots and result. For example, in `union Pairing(a) = Pair(a, a) | Empty`, `Pair` takes two arguments of one type and returns `Pairing` of that type. `Empty` can inhabit `Pairing(a)` for every `a`.
 
 A nullary constructor such as `Cash` is a value. Its empty payload has one possible value. A case declared as `Done(Unit)` takes one argument, as in `Done(())`.
 
@@ -121,7 +121,7 @@ Within a module check compiler derivations together for each requested operation
 1. Allocate an entry for each requested operation on a declared type. Start with its written requirements and the direct requirements from its slots and prerequisites.
 2. At a use of another entry, propagate each of its requirements through the corresponding actual argument. Follow actual arguments only as demanded. Repeat until no further requirements arise. A parameter passed around a cycle without a demand acquires no requirement.
 3. Check each entry separately. A written contract must cover its inferred requirements. Preserve extra written requirements. Publish each entry's own requirements.
-4. Make an entry available at the latest position among its request and all providers needed transitively, including prerequisites. A handwritten provider or explicit group counts at completion of ordinary checking. A cycle through a handwritten body requires an explicit group. Never move a body or admit an earlier use. Report an outstanding provider and its availability point if the selected operation is unavailable. Never fall back to another operation.
+4. Make an entry available at the latest position among its request and all providers needed transitively, including prerequisites. A handwritten provider or explicit group counts at completion of ordinary checking. A cycle through a handwritten body requires an [explicit instance group](instances.md#groups-and-availability). Never move a body or admit an earlier use. Report an outstanding provider and its availability point if the selected operation is unavailable. Never fall back to another operation.
 
 This calculation must admit a finite translation using fixed operation choices, structural products and capabilities on formal parameters. Refer to recursive entries by their declared head.
 

@@ -154,7 +154,7 @@ The inferred type is `({key: k, ...r}, a) -> {key: (k, a), ...r}`. Every other c
 
 ## Nominal records
 
-A `record` declaration introduces a type and a constructor. The constructor takes one structural record with exactly the declared fields at the specified types. In a parameterised declaration, instantiate the field types with the same type arguments throughout. A constructor pattern matches the declared type and exposes that structural record to its subpattern, subject to the declaration's visibility.
+A `record` declaration introduces a type and a constructor. The constructor takes one structural record with exactly the declared fields at the specified types. Apply the [nominal component rule](implied-types.md#aliases-and-nominal-data) to every field at declaration, including through aliases. In a parameterised declaration, instantiate the field types with the same type arguments throughout. A constructor pattern matches the declared type and exposes that structural record to its subpattern, subject to the declaration's visibility.
 
 ```hexagon
 type CustomerRow = {name: String, age: Int}
