@@ -78,9 +78,13 @@ Resolve each operation once. If no progress remains after the [numeric receiver 
 
 ### Function boundaries
 
-Apply the [ownership rule](foundations.md#which-definition-settles-a-type). For a method inside a function, find the innermost function containing that call, then the innermost binding whose right-hand side contains that function. Resolve the name no later than the end of that binding. Mutually recursive members share the component's boundary.
+Apply the [ownership rule](foundations.md#which-definition-settles-a-type) at every affected `let` or mutually recursive component, innermost first. A function expression introduces no additional deadline. Keep the original access context and one lookup obligation for all uses.
 
-Use independent facts throughout that right-hand side and from earlier completed statements of enclosing blocks. Exclude later statements and siblings outside the binding, irrespective of the order in which the compiler visits them.
+1. Withhold contributions from the waiting operations. Identify the positions the binding would independently generalise. Reject a wait that needs such a position for the receiver or an argument, or whose pending result meets an independently generalisable parameter of this binding. Generalise unrelated eligible variables as usual.
+2. Keep the pending result provisionally shared. Record by identity the type positions kept shared solely by the wait. Exclude positions already shared through the captured environment, [implied-type links](implied-types.md#sharing-and-publication) or ordinary generalisation restrictions. Preserve the origin of the binding's equations separately from constraints arising at its uses.
+3. A later use can establish a shared receiver independently. Once the operations are known, settle the original binding's equations with its shared inputs. For the recorded positions check whether any would generalise under these equations without the provisional sharing. Reject at the first binding where the wait would have lost such generality. Suggest a type there. A later use cannot justify the loss, direct an earlier calculation or set a helper's callback permissions.
+
+Complete deferred decisions once. Do not elaborate a body a second time. A result determined by the shared inputs can pass this check even when the inputs themselves still contain variables.
 
 ```hexagon
 let run(source) =
@@ -89,16 +93,18 @@ let run(source) =
     act()
 ```
 
-Reject the definition. The pin arrives too late for `act`. Put the pin above `act` or annotate `source`. An independent qualified call in the same right-hand side, as in `let act = () => (xs.length(), Vector.length(xs))`, can establish the receiver. A binding inside that lambda which merely holds a value introduces no earlier function deadline.
+Accept the definition. The receiver belongs to the enclosing function. The operation returns `()`. Waiting for the type of `source` costs `act` no generality.
 
 ```hexagon
 let id(x) = x
-let answer = id(r => r.run())({run = () => 7})
+let answer() =
+    let act = id(r => r.run())
+    act({run = () => 7})
 ```
 
-Here the lambda belongs to the right-hand side of `answer`. Its header gives a unary arrow. The signature of `id` shares that arrow with the callee of the outer call. The record argument fixes the input. The field call returns 7. Reject `let act = id(r => r.run())` in isolation even if a later use of `act` supplies that same record.
+The computed function's input stays monomorphic under the ordinary binding rules. Its later argument establishes a structural record and the field call returns 7. Reject the same use with `let act = r => r.run()`. That binding would independently generalise its input. Write the receiver type or use `(r.run)()` to require a field.
 
-A written call mark constrains the invocation. Verify the actual effects of the resolved operation. Never treat an unresolved call as successful, even in an unused definition.
+A written call mark constrains the invocation. Verify the actual effects of the resolved operation. Never treat an unresolved call as successful, even in an unused definition. Use the [dependencies of the selected operation](effects.md#applying-a-summary) before publishing the helper's effects.
 
 ### Annotations across bindings
 
@@ -118,7 +124,9 @@ let f(s) =
     (text, Store.id(s))
 ```
 
-The result of `s.nothing()` stays shared pending the head established by `Store.id(s)`. The payload remains shared through `read`. The use of `greet` establishes `Customer` before field fallback. Writing `s: Store` at the outset instead lets `item` generalise its covariant payload. In `read` its fresh instantiation now permits structural field fallback. The later nominal requirement fails. Write `let item: Option(Customer) = s.nothing()` to establish the payload explicitly.
+Reject the wait at `item`. Once `Store.id(s)` establishes the receiver, the signature of `nothing` leaves the covariant payload independently generalisable. The later `greet` cannot fix it for all uses. Writing `s: Store` at the outset lets `item` generalise. In `read` its fresh instantiation then permits structural field fallback and the later nominal requirement fails. Write `let item: Option(Customer) = s.nothing()` to establish the payload explicitly.
+
+The guarantee concerns only generality lost through waiting. Moving a receiver annotation can change the environment captured by another binding. For example, in the [collection helper](implied-types.md#sharing-and-publication), `Item(d) = t` with a captured variable `t` already keeps `d` shared. Fixing that variable to a nominal type before the helper can instead leave an unpublishable requirement on an independent `d`.
 
 ## Numeric receivers
 

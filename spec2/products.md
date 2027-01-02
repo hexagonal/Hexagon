@@ -65,7 +65,7 @@ let invoice(n: Int, price: Dec) =
 
 The result has type `((Dec, Dec), (Int, Dec))`. Supplying `stored` where `(Dec, Dec)` is required is an error. The same distinction applies to a literal field and a field of a stored record.
 
-For `set`, the selected component supplies the required type. Check the new value against it. An established receiver cannot be widened to make an update fit.
+For `set`, the selected component supplies the required type. Check the new value against it. An established receiver cannot be widened to make an update fit. Preserve the complete [effect contract](effect-contracts.md#editing-a-function-component), including its admitted arguments and its dependencies on each input. A replacement may do less. The result retains the original contract.
 
 For `replace`, `add`, `insert`, `prepend` and `append`, infer the new component independently of any previous component and of the expected result. An expected type for the edited product may constrain unknowns by ordinary equality. It cannot introduce a conversion inside the edit after the fact.
 

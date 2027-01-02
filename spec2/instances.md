@@ -140,9 +140,9 @@ Apply ordinary recursion rules to defaults and overrides. A rota can define each
 
 ### Effects of implementations
 
-The declared arrow limits the effects an implementation may perform. It must accept all callbacks promised by the contract. Check the limit for every admitted callback effect. A direct or dot call selecting a known implementation uses its checked effects. A call through abstract evidence or a member taken as a function value uses the declared contract. Apply the [exact call marks](calls.md#call-marks) at the invocation.
+The declared arrow limits the effects an implementation may perform. It must accept all callbacks promised by the contract. Check the limit for every admitted callback effect by [comparing contracts](effect-contracts.md#comparing-contracts). A direct or dot call selecting a known implementation uses its checked effects. A call through abstract evidence or a member taken as a function value uses the declared contract. Apply the [exact call marks](calls.md#call-marks) at the invocation.
 
-Within the group being checked, infer the effects of mutually dependent implementations together as for a [recursive function block](functions.md#recursive-definitions). Use those inferred effects for direct and dot calls selecting an implementation in the group, including self calls, calls to later siblings and calls across instances. Check the call marks against the result. An inherited default keeps the effects inferred in the constraint declaration.
+Within the group being checked, infer the effects of mutually dependent implementations together as for [recursive functions](effect-inference.md#recursive-functions). Use those inferred effects for direct and dot calls selecting an implementation in the group, including self calls, calls to later siblings and calls across instances. Check the call marks against the result. An inherited default keeps the effects inferred in the constraint declaration.
 
 ```hexagon
 constraint Price<a> =

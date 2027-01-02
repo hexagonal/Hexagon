@@ -4,7 +4,7 @@ A function value has a fixed number of parameters. One invocation receives one v
 
 ## Function types
 
-Write the parameter types in order, followed by an [effect arrow](values.md#purity-and-failure) and the result type. Arrows associate to the right. An arrow describes one invocation. The result may itself be a function.
+Write the parameter types in order, followed by an [effect arrow](effect-contracts.md#arrow-forms) and the result type. Arrows associate to the right. Effects are part of a function's type. An arrow describes one invocation. The result may itself be a function.
 
 | Type | Invocation |
 | --- | --- |
@@ -17,7 +17,7 @@ Write the parameter types in order, followed by an [effect arrow](values.md#puri
 
 The parentheses around a single parameter type may be omitted when the type parses as that parameter. Apply the [list and tuple rules](tuples.md#argument-and-parameter-lists), including for a one-tuple. Arity is part of the type. Parameter names, patterns and constructor slot names are absent from the type.
 
-Matching two function types requires equal arity and matching parameter types at corresponding positions, matching results and compatible effect requirements. Unify the type positions after instantiation. A conversion available between values of two types does not supply an implicit adapter between functions on those types.
+Matching two function types requires equal arity and matching parameter types at corresponding positions, matching results and [compatible effect requirements](effect-contracts.md#comparing-contracts). Unify the type positions after instantiation. A conversion available between values of two types does not supply an implicit adapter between functions on those types.
 
 ## Definitions and lambdas
 
@@ -60,7 +60,7 @@ let addOne: Int -> Int = x => x + 1
 let shift(n: Int): Int -> Int = x => x + n
 ```
 
-A private definition may omit annotations. An exported function requires a complete parameter and result interface, written on the definition or lambda, or as the whole type of the binding. Check all annotations that occur together. Infer the effect of a definition from its body. Check a written whole arrow against the implementation. Calling a returned function has its own effects.
+A private definition may omit annotations. An exported function requires a complete parameter and result interface, written on the definition or lambda, or as the whole type of the binding. Check all annotations that occur together. Infer the effect of a definition from its body. [Preserve the inferred dependencies](effects.md#preserving-an-interface) of any invocation whose arrow is left unwritten. Check a written whole arrow against the implementation. Calling a returned function has its own effects.
 
 Use the [ordinary requirement list](foundations.md#written-requirements) on the binding. A declared type variable is rigid while checking the definition. Repeated occurrences in scope refer to the same variable. A definition must work for every instantiation its written interface permits.
 
@@ -100,7 +100,7 @@ fun size = match
 
 Determine the call shape after [placing pipe inputs](calls.md#pipes). For example, `fun loop = step(loop, _)` has a fresh unary header, just like `fun loop = x => step(loop, x)`. Reject `fun loop = x |> step(loop, _)`. Filling the hole leaves an invocation. Reject a bare alias or a call returning a function even if the arrow type is already known.
 
-Collect all member names, arities, patterns, written types and shared requirements before checking any body. Use the [block head and dependency rules](foundations.md#shared-names-and-requirements-in-recursive-functions). Every reference within a mutually recursive component has the member's one monomorphic type while checking that component. A reference to a completed component can instantiate its generalised scheme. Check each entry point's evidence independently.
+Collect all member names, arities, patterns, written types and shared requirements before checking any body. Use the [block head and dependency rules](foundations.md#shared-names-and-requirements-in-recursive-functions). Every reference within a mutually recursive component has the member's one monomorphic type while checking that component. A reference to a completed component can instantiate its generalised scheme. Check each entry point's evidence independently. A member can be used as a function value under the [recursive effect rules](effect-inference.md#recursive-functions).
 
 Make all the functions available to one another before any member body executes. Initialisation cannot require reading an as yet unbound member. In particular, reject the following block even if the type equations have a solution.
 

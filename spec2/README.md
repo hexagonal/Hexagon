@@ -21,6 +21,9 @@ Hexagon is a pure, strict dialect of ML. A programmer can usually write a functi
 15. [Constraints](constraints.md) defines subjects, bases, markers and the requirements of individual members.
 16. [Instances and evidence](instances.md) specifies implementation selection, defaults, overrides and recursive groups.
 17. [Implied types](implied-types.md) defines type members, instance equations and inference from owners to answers.
+18. [Effects](effects.md) defines world interaction, escaping expected failure and the effects of invoking a function with particular callbacks.
+19. [Effect contracts](effect-contracts.md) specifies the nine arrows, their scope and the comparison of higher-order and stored functions.
+20. [Effect inference](effect-inference.md) determines permissions, recursive effects and the checks at each invocation.
 
 Examples are fragments of Hexagon source. Each stands alone unless the surrounding text supplies a definition. A type written in an example may illustrate a particular use of a more general expression.
 
