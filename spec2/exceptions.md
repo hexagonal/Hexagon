@@ -19,6 +19,8 @@ Constructing a value fixes its declaration identity, kind and payload. An alias 
 
 Of `Eq`, `Ord`, `Show` and `Same`, `Exn` supplies only `Show`. Its dedicated pure display uses the declared constructor name and positional previews of immutable payloads. An explicit immutable message takes precedence and is preserved in full. An empty message leaves just the name. Never require every payload to support `Show`, invoke arbitrary user formatting or read foreign properties or a stack. Platform rules govern foreign previews.
 
+For a payload of type `Exn`, use the stored exception's own display as its preview. Apply its own message rule inside the surrounding constructor. For example, wrapping `Offline` or `Rejected(4)` gives `AssumptionFault(Offline)` or `AssumptionFault(Rejected(4))`. A cause named `Declined` with message `"closed"` gives `AssumptionFault(Declined: closed)`. An empty message gives `AssumptionFault(Declined)`.
+
 Use a closed union within a declaration for a family of reasons that clients must handle exhaustively.
 
 ```hexagon
@@ -45,7 +47,7 @@ let shouldRetry(r: Result(a)) =
         Err(_) => False
 ```
 
-The last arm includes stored faults. A pattern `fault e` matches any fault and binds `e: Exn`. Use `fault _` to discard the value. At the JavaScript boundary, `foreign raw` matches an unrecognised foreign failure and binds `raw: JsValue`. An outer `as` binds the original `Exn`. Foreign representations and contract violations are governed by the platform.
+The last arm includes stored faults. Each kind pattern takes a bare name or `_`. A pattern `fault e` matches any fault and binds `e: Exn`. Use `fault _` to discard the value. At the JavaScript boundary, `foreign raw` matches an unrecognised foreign failure and binds `raw: JsValue`. An outer `as` binds the original `Exn`. Foreign representations and contract violations are governed by the platform.
 
 A resolved exception or fault constructor and either kind pattern establish `Exn` at their position. After [scope and aliases](pattern-matching.md#lookup-and-equality) are checked, reject an unknown bare constructor at an established `Exn` position and ask for module qualification. There is no closed list of possible owners to search.
 
@@ -145,6 +147,24 @@ Preserve world effects in order. `Result.orThrow : Result(a) ->^ a` returns the 
 
 * `(attempt body).orThrow^()` restores the outcome of `body` with the same effects in the same order.
 * For an evaluated `r`, `attempt r.orThrow^()` returns `r` unless `r` is an `Err` holding a fault. In that case the fault propagates. `attempt` itself never produces such an `Err`.
+
+## Assuming success
+
+Use `assume` when the programmer can justify a precondition that the type leaves open. For example, `assume Int.parse^("8080")` returns an integer. Failure of that parse would violate the assumption.
+
+Both `assume` and `attempt` protect one evaluation of an entire expression or block. Include evaluation of the callee, receiver and arguments. Require potential expected failure **before** discharge. Check once at the [owning definition](effect-inference.md#checking-marks), after ordinary resolution, recursive effects and permissions settle. Use the [effect visible at the call](instances.md#effects-of-implementations). Neither protection nor a mark creates a failure source.
+
+On normal return `assume` returns the value unchanged. If the body raises an expected exception `e`, including an applicable foreign failure, raise the prelude's `AssumptionFault(cause: Exn)` with that original value as its cause. A local declaration of the same name cannot intercept construction. Preserve faults, divergence and all preceding world effects. Construction and pure display must never inspect a foreign property or a stack.
+
+```hexagon
+let required(k: () ->! Unit): Unit = assume k!()
+```
+
+The body discharges expected failure and retains the world effect of `k`. Accept `required(noop)` for a silent action and require `required~(save)` for one that can interact and fail. Reject `assume noop()` in isolation. Substitution of a silent argument into a checked function does not repeat the admission check.
+
+The form takes no mark and has the body's result type. Pass an independent destination to the final expression as for `try`, respecting completed bindings and calls. Classify the result as [computed](foundations.md#generalisation-and-sharing). A returned function keeps its later effects. A returned `Exn` supplies no direct evidence of a fault.
+
+A programmer may also construct `AssumptionFault(BrokenFault)` directly. The [handler pattern](#admission-to-a-handler) `AssumptionFault(fault _)` can match that stored cause. Raising the fault itself within `assume` propagates it unchanged.
 
 ## Optional readings
 

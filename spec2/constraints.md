@@ -53,7 +53,7 @@ To require two existing capabilities, write `<a: (Ord, Show)>`. This imposes no 
 
 A function header gives a term name, an optional list of requirements, a parenthesised list of typed parameters, an effect arrow and a result type. Write all parameter types and the result type. Use the [ordinary arity and parameter rules](functions.md#definitions-and-lambdas). A header without a body requires an implementation. A header followed by `=` and an expression supplies a [default](instances.md#defaults-and-overrides).
 
-The function type is the contract for one invocation. It includes the parameter order, result and [effects](values.md#purity-and-failure), including any dependence on callbacks. An implementation may choose different parameter names. Parameter names do not label arguments.
+The function type is the contract for one invocation. It includes the parameter order, result and [effect contract](effect-contracts.md#arrow-forms), including any dependence on callbacks. An implementation may choose different parameter names. Parameter names do not label arguments.
 
 ### Determining the subject
 

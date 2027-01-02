@@ -36,7 +36,7 @@ This function returns `()` for a nonzero divisor. It faults for zero. An optimis
 
 Purity and the effect annotations of ordinary code describe production behaviour. A pure computation depends only on its inputs, including immutable captured values, and contributes only its outcome. Reading a clock is impure. Computing the interval between two timestamps can be pure, however the program obtained them.
 
-Function types track interaction with the world and expected failure independently.
+Function types track interaction with the world and expected failure independently. Four constant arrows give fixed bounds.
 
 | Arrow | World interaction | Expected failure |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ Function types track interaction with the world and expected failure independent
 
 Check [call marks](calls.md#call-marks) at each invocation. A function's effects can also depend on those of callbacks it invokes. For example, a fold that invokes a callback and propagates its failures inherits the callback's effects. Creating, storing or returning a function does not itself invoke it. A pure computation can return a function that reads the clock.
 
-All four arrows permit faults and nontermination. A promise of totality is a separate guarantee.
+Five [following arrows](effect-contracts.md#arrow-forms) express bounds that depend on the callbacks supplied. [Inferred effects](effects.md#invocation-summaries) can distinguish individual callbacks. All arrows permit faults and nontermination. A promise of totality is a separate guarantee.
 
 Expected exceptions and faults are distinct even when their messages match. A handler for expected failure leaves faults alone. A program can catch a fault explicitly. Matching a declared exception or fault depends on the identity of the declaration. Two declarations with the same spelling and payload remain distinct.
 

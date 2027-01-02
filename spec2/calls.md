@@ -10,9 +10,20 @@ Arity must match exactly. Reject both excess and missing arguments. `f()` suppli
 
 Parameter patterns test distinct subject positions even if two arguments read the same variable. When eliminating an immediate constructor call followed by a match, preserve argument order, [view sharing](pattern-matching.md#first-demand-and-sharing), coverage and the boundary of any [attached handler](exceptions.md#protected-expressions). A fault evaluating an argument of the subject is inside that handler. The same fault in the selected arm is outside it. An implementation can eliminate the intermediate allocation if it preserves these observations.
 
+### Completed stages
+
+In `f(x)(y)` each argument list belongs to a separate call. Wherever the first call settles a type position, keep its interface throughout the returned value, including in a later parameter. A later argument must fit that interface. It cannot reopen the choice. Apply the same rule when the intermediate value is named. Positions still open follow the usual [destination rules](callbacks.md#destinations-through-calls).
+
+```hexagon
+let hold(x: a): a -> a = y => x
+let c = hold(noop)
+```
+
+With `noop: () -> Unit` and `save: () ->! Unit`, reject both `hold(noop)(save)` and `c(save)`. Accept `hold((noop: () ->! Unit))(save)`. Its resulting action requires `!`. Inside a definition an established interface may still refer to an [enclosing input](effects.md#interfaces-of-later-stages).
+
 ### Call marks
 
-A mark immediately before the argument list describes that invocation. Check it against the function's effects for the actual instantiation, including dependencies on callbacks. Require an exact match. A bare call requires neither world interaction nor expected failure. All forms permit faults and nontermination.
+A mark immediately before the argument list describes that invocation. Check it against the function's effects for the actual instantiation, including [dependencies on callbacks](effects.md#applying-a-summary). Require an exact match. A bare call requires neither world interaction nor expected failure. All forms permit faults and nontermination.
 
 | Invocation | World interaction | Expected failure | Normal result |
 | --- | --- | --- | --- |
@@ -23,7 +34,7 @@ A mark immediately before the argument list describes that invocation. Check it 
 | `f?(x)` | No | Capture | `Option(a)` |
 | `f~?(x)` | Yes | Capture | `Option(a)` |
 
-Here `a` is the function's result type. The [optional readings](exceptions.md#optional-readings) protect only invocation. Account separately for evaluation of the callee, receiver and arguments. In `find?(parse^(text))` a failure of `parse` propagates. In `getRule^(rate)(units)` the first invocation may raise an expected exception and the second must be pure with no expected failure.
+Here `a` is the function's result type. “Yes” means the invocation may interact with the world. Check the mark at the [owning definition](effect-inference.md#checking-marks). The [optional readings](exceptions.md#optional-readings) protect only invocation. Account separately for evaluation of the callee, receiver and arguments. In `find?(parse^(text))` a failure of `parse` propagates. In `getRule^(rate)(units)` the first invocation may raise an expected exception and the second must be pure with no expected failure.
 
 ## Captures
 
