@@ -42,7 +42,8 @@ def claims(modules):
                    'Functions': 'functions', 'Calls': 'calls',
                    'Callbacks': 'callbacks', 'Methods': 'methods',
                    'Constraints': 'constraints', 'Instances': 'instances',
-                   'Implied': 'implied-types'}[path.split('/')[0]]
+                   'Implied': 'implied-types', 'Effects': 'effects',
+                   'Contracts': 'effect-contracts', 'EffectInference': 'effect-inference'}[path.split('/')[0]]
         # Resolve links in quotations relative to the chapter directory.
         quoted = sentence.replace('](../', '](')
         if quoted not in (ROOT.parent / (chapter + '.md')).read_text():

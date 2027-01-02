@@ -101,3 +101,21 @@ Suppose `Item(Grow(a)) = Grow(Item(a))` and `Item(Fixed(a)) = Int`. The equation
 ### Allocating a fresh name for every projected child
 
 A request that expands to `Grow(Item(a))` can reproduce the same unresolved problem at a fresh position. [The repeated equation](Implied/Examples.lean) explains why descent on a known owner alone does not justify unbounded allocation. Newly selected signatures supply a finite source of positions. Any broader allocation rule needs its own termination argument.
+
+## Effects and callback contracts
+
+### Freezing a parameter limit as a constant
+
+A returned setter can accept the very callback that supplied its old field, even when the caller has yet to provide that callback. A constant silent limit can lose this case. A constant unrestricted limit can admit a saving action into a silent field. [Staged limits](Effects/Keep.lean) retain the reference to the enclosing input. [Common limits](Effects/Meet.lean) show why a choice made before substitution cannot always be recovered by intersecting after substitution.
+
+### Taking the new arrow on every edit
+
+A client can rely on every call admitted by the old field. [Preservation](Contracts/Schema.lean) checks exactly this condition and keeps the old contract visible after `set`. Rebuilding the product with a new field contract is available through `replace`. Even a quieter callback can therefore give different call marks under the two edits.
+
+### Searching for linked permissions
+
+Suppose granting both P and Q is forbidden and P requires Q. Each permission survives the individual test against the full upper bound. Their combination fails. [The linked example](EffectInference/EditLimits.lean) has a greatest answer, Q alone. The v1 check asks for an annotation here. It cannot conclude that the requirements are inconsistent. A solver that propagates mandatory consequences would still have to account for alternatives such as P requiring either Q or R.
+
+### Reopening a method choice
+
+Trying a different method after a later use adds information would make a previously selected interface provisional. [The binding trace](Methods/BindingTrace.lean) separates the facts a binding establishes from observations of its result. It assumes the ordinary selection rules for each step.
